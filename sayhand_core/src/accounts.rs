@@ -291,6 +291,7 @@ fn chosen(id: &str, value: &str, cfg: &Config) -> Option<Lines> {
         (PRECISE_DEEPSEEK, "on" | "off") => vec![(format!("provider.{}", used_as(cfg, Api::DeepSeek)), "precise", (value == "on").to_string())],
         (PRECISE_CUSTOM, "on" | "off") => vec![(format!("provider.{}", used_as(cfg, Api::Custom)), "precise", (value == "on").to_string())],
         ("pointer", "fast" | "slow") => line("mouse", "speed", value),
+        ("eco", "on" | "off") => vec![("model".into(), "eco", (value == "on").to_string())],
         ("lang", "zh" | "en") => line("app", "language", value),
         ("mic", _) => line("audio", "microphone", value),
         ("mode", "key" | "open") => vec![("hear".into(), "always", (value == "open").to_string())],
@@ -404,6 +405,7 @@ impl Accounts {
             other(SPEED_CUSTOM, Api::Custom),
             precise(PRECISE_DEEPSEEK, Api::DeepSeek),
             precise(PRECISE_CUSTOM, Api::Custom),
+            gives("eco", "eco", if cfg.model.eco { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
         ];
         let key = |name: &str| cfg.named(name).ok().and_then(|p| cfg.key(&p.key_env).ok()).map(|k| json!({"tail": k.tail()}));
         let service = |s: &Service| {
@@ -413,6 +415,7 @@ impl Accounts {
         let hand = needs(&cfg.provider);
         let hears = ear(&cfg, has);
         let own = |side: Side, on: bool| own(&cfg, side, "").filter(|_| on).map_or(String::new(), |s| s.id);
+        let usage = crate::ledger::summarize_today(&std::path::Path::new(&cfg.log.dir).join("costs.jsonl")).to_json();
         json!({
             "work": if has.has(Side::Work, hand) { hand.name() } else { "" },
             "hear": hears.map_or("", Who::name),
@@ -421,6 +424,7 @@ impl Accounts {
             "acc": {"plan": chatgpt::mail().map(|m| json!({"mail": m})), "api": key(OPENAI), "deepseek": key(DEEPSEEK)},
             "lang": cfg.lang().name(),
             "rows": rows,
+            "usage": usage,
             "talk": {"mode": if cfg.always() { "open" } else { "key" }, "key": cfg.hotkeys.talk, "name": keys::pretty(&cfg.hotkeys.talk), "mic": mic, "mics": mics},
             "prefs": {"lines": memory::items(&self.preferences()), "most": memory::MOST, "log": Self::memory().is_ok_and(|m| m.any())},
         })
@@ -685,6 +689,11 @@ mod tests {
         let mics = ["麦克风阵列 (Realtek)", "耳机"].map(String::from);
         let s = a.state(&mics);
         assert_eq!((&s["rows"][0]["id"], &s["rows"][1]["id"], &s["talk"]["mode"], &s["talk"]["name"]), (&json!("speed"), &json!("pointer"), &json!("key"), &json!("F8")));
+        assert_eq!((&s["rows"][6]["id"], &s["rows"][6]["value"], &s["usage"]["calls"]), (&json!("eco"), &json!("off"), &json!(0)));
+        a.set("eco", "on").unwrap();
+        assert_eq!((a.config().model.eco, &a.state(&[])["rows"][6]["value"]), (true, &json!("on")));
+        a.set("eco", "off").unwrap();
+        assert!(!a.config().model.eco);
         assert_eq!((&s["services"], &s["service"]), (&json!([]), &json!({"work": "", "hear": ""})));
         assert_eq!((&s["rows"][0]["value"], &s["rows"][0]["why"]), (&json!("fast"), &json!("")));
         // what was found out in a run is shown, and what was chosen stays; a model of its own, because all the tests share one user folder

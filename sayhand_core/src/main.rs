@@ -486,13 +486,15 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args,
         s.watch(view.clone(), shots.map(PathBuf::from));
     }
     let screens = view.displays().len() > 1;
+    let (keep, batch) = cfg.image_window();
     let line = Some(match cfg.provider.api {
         config::Api::OpenAi => conversation::Line::new(&cfg.provider.at("responses"), auth.clone(), log.clone()).on_one_lane(auth.plan().is_some()),
-        config::Api::DeepSeek | config::Api::Custom => conversation::Line::telling_all(cfg.provider.clone(), auth.clone(), log.clone(), http.clone()).at_service(service),
+        config::Api::DeepSeek | config::Api::Custom => conversation::Line::telling_all(cfg.provider.clone(), auth.clone(), log.clone(), http.clone()).at_service(service).with_image_pruning(keep, batch),
     });
     let elevated = input::we_are_elevated() && sim.is_none();
     let case = prompts::Case { screens, small: cfg.provider.small_height > 0, parts: cfg.provider.api != config::Api::OpenAi, twice: cfg.provider.second_look, precise: cfg.provider.precise, ahead: whole && talk.is_some(), ask_first: cfg.session.ask_first, elevated, whole, film: cfg.model.film, open_task: cfg.live.open_task, memory: memory.is_some(), records: memory.as_ref().is_some_and(|m| m.records()), english: cfg.lang() == config::Lang::En, short_wait: cfg.looks_early(), wipe_step: cfg.wipes_along() };
-    let vision = Arc::new(vision::Vision { http, auth, provider: cfg.provider.clone(), quality: cfg.screen.jpeg_quality, prompts: Arc::new(prompts), case, line });
+    let quality = if cfg.model.eco { cfg.screen.jpeg_quality.min(75) } else { cfg.screen.jpeg_quality };
+    let vision = Arc::new(vision::Vision { http, auth, provider: cfg.provider.clone(), quality, prompts: Arc::new(prompts), case, line });
     let generation = Arc::new(AtomicU64::new(1));
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
 

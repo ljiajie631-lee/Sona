@@ -111,6 +111,76 @@ fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
+/// Aggregated model token & cost stats parsed from `costs.jsonl`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UsageSummary {
+    pub calls: u64,
+    pub cancelled: u64,
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    /// Actual billed API spend in USD (`0` on a ChatGPT subscription plan).
+    pub usd: f64,
+    /// Equivalent API value in USD (uses `info.worth` when present, otherwise `usd`).
+    pub worth: f64,
+}
+
+impl UsageSummary {
+    pub fn cache_hit_pct(&self) -> u32 {
+        if self.input_tokens == 0 {
+            0
+        } else {
+            ((self.cached_tokens as f64 / self.input_tokens as f64) * 100.0).round().clamp(0.0, 100.0) as u32
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "calls": self.calls,
+            "cancelled": self.cancelled,
+            "in": self.input_tokens,
+            "cached": self.cached_tokens,
+            "out": self.output_tokens,
+            "cache_pct": self.cache_hit_pct(),
+            "usd": (self.usd * 10000.0).round() / 10000.0,
+            "worth": (self.worth * 10000.0).round() / 10000.0,
+        })
+    }
+}
+
+/// Summarize model token usage recorded in `costs.jsonl` for a specific `YYYY-MM-DD` date.
+pub fn summarize_day(path: &Path, day: &str) -> UsageSummary {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return UsageSummary::default();
+    };
+    let mut out = UsageSummary::default();
+    for line in text.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+        if v["kind"].as_str() != Some(MODEL) || !v["at"].as_str().is_some_and(|a| a.starts_with(day)) {
+            continue;
+        }
+        let info = &v["info"];
+        if info["cancelled"].as_bool().unwrap_or(false) {
+            out.cancelled += 1;
+            continue;
+        }
+        out.calls += 1;
+        let u = &info["usage"];
+        out.input_tokens += u["in"].as_u64().unwrap_or(0);
+        out.cached_tokens += u["cached"].as_u64().unwrap_or(0);
+        out.output_tokens += u["out"].as_u64().unwrap_or(0);
+        let usd = v["usd"].as_f64().unwrap_or(0.0);
+        out.usd += usd;
+        out.worth += info["worth"].as_f64().unwrap_or(usd);
+    }
+    out
+}
+
+/// Summarize today's model token usage from `costs.jsonl`.
+pub fn summarize_today(path: &Path) -> UsageSummary {
+    summarize_day(path, &today())
+}
+
 /// From this size on the days that are over are summed up.
 const LARGE: u64 = 1 << 20;
 
@@ -349,6 +419,26 @@ mod tests {
             assert_eq!(open().spent(), (0.0, 2.0, 3.75));
         }
         assert!(std::fs::read_to_string(&p).unwrap().contains("\"entries\":2"));
+        std::fs::remove_file(&p).unwrap();
+    }
+
+    #[test]
+    fn summarize_day_counts_tokens_cache_hits_and_cancellations() {
+        let p = std::env::temp_dir().join(format!("sayhand-ledger-summary-{}.jsonl", std::process::id()));
+        let text = [
+            json!({"at": "2026-12-29T23:59:00.000", "kind": "model", "usd": 0.5, "info": {"usage": {"in": 9000, "cached": 0, "out": 100}}}).to_string(),
+            json!({"at": "2026-12-30T00:10:00.000", "kind": "model", "usd": 0.0, "info": {"cancelled": true, "estimated": true}}).to_string(),
+            json!({"at": "2026-12-30T00:11:00.000", "kind": "transcribe", "usd": 0.0, "info": {"seconds": 3.0}}).to_string(),
+            json!({"at": "2026-12-30T00:12:00.000", "kind": "model", "usd": 0.0, "info": {"usage": {"in": 6000, "cached": 4800, "out": 60}, "worth": 0.0032}}).to_string(),
+            json!({"at": "2026-12-30T00:13:00.000", "kind": "model", "usd": 0.0008, "info": {"usage": {"in": 4000, "cached": 3200, "out": 40}}}).to_string(),
+        ]
+        .join("\n");
+        std::fs::write(&p, text).unwrap();
+        let s = summarize_day(&p, "2026-12-30");
+        assert_eq!((s.calls, s.cancelled, s.input_tokens, s.cached_tokens, s.output_tokens, s.cache_hit_pct()), (2, 1, 10_000, 8_000, 100, 80));
+        assert!((s.usd - 0.0008).abs() < 1e-9 && (s.worth - 0.0040).abs() < 1e-9);
+        let j = s.to_json();
+        assert_eq!((&j["calls"], &j["cancelled"], &j["cache_pct"]), (&json!(2), &json!(1), &json!(80)));
         std::fs::remove_file(&p).unwrap();
     }
 }

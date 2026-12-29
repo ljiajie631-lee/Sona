@@ -2344,6 +2344,19 @@ impl Agent {
         let last = self.task.steps.iter().rfind(|s| !s.mark).filter(|s| s.unmoved && self.head.as_ref().is_none_or(|h| h.flight == s.flight));
         let at = last.and_then(|s| s.point).map(|(x, y)| (x - frame.x, y - frame.y)).filter(|&(x, y)| x >= 0 && y >= 0 && x < frame.w as i32 && y < frame.h as i32);
         views.extend(at.filter(|_| b.show_press).map(|p| whole.pressed(p)));
+        // In Eco mode with a downscaled full screenshot, attach one compact `once: true` diff crop
+        // when only a small region (< 16%) of the screen changed since the previous turn.
+        if self.cfg.model.eco
+            && self.vision.case.small
+            && views.is_empty()
+            && let Some(prev) = self.head.as_ref().map(|h| &h.known.frame)
+            && let Some((bounds, ratio)) = frame.diff_region(prev)
+            && ratio > 0.0005
+            && ratio <= 0.16
+            && let Some(crop) = whole.changed(bounds)
+        {
+            views.push(crop);
+        }
         views
     }
 

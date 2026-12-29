@@ -223,6 +223,40 @@ impl Whole {
         self.view(self.around((at.0 as f64, at.1 as f64), size), Some(at), &what)
     }
 
+    /// Compact sharp crop of a localized screen change (eco mode): only returned when the padded region
+    /// is meaningfully smaller than the whole screen (< 38% area) and sharper than the downscaled full frame.
+    /// Marked `once: true` so it never stays in conversation history.
+    pub fn changed(&self, bounds: [u32; 4]) -> Option<View> {
+        let (bw, bh) = (bounds[2].saturating_sub(bounds[0]) as f64, bounds[3].saturating_sub(bounds[1]) as f64);
+        if bw < 1.0 || bh < 1.0 {
+            return None;
+        }
+        let pad = 64.0 * self.scale;
+        let size = ((bw + pad * 2.0).max(LEAST.0 * self.scale), (bh + pad * 2.0).max(LEAST.1 * self.scale));
+        let area = self.around(((bounds[0] + bounds[2]) as f64 / 2.0, (bounds[1] + bounds[3]) as f64 / 2.0), size);
+        let (w, h) = (area[2] - area[0], area[3] - area[1]);
+        let screen_area = (self.screen.0 as u64 * self.screen.1 as u64).max(1);
+        if (w as u64 * h as u64) * 100 >= screen_area * 38 {
+            return None;
+        }
+        let zoom = (640.0 / w.max(h).max(1) as f64).min(1.0);
+        let enc = self.limit.size(w, h, zoom);
+        let gain = (enc.0 as f64 / w.max(1) as f64) / self.k().0.max(1e-6);
+        if gain < 1.15 {
+            return None;
+        }
+        let k = self.k();
+        let on = |val: u32, kk: f64| (val as f64 * kk).round() as i32;
+        let (x, y) = (on(area[0], k.0), on(area[1], k.1));
+        let sides = if self.sent == GRID { GRID } else { enc };
+        let (a, b) = (w as f64 * k.0 / sides.0 as f64, h as f64 * k.1 / sides.1 as f64);
+        let text = format!(
+            "Only this part of the screen changed since the last screenshot, shown sharper. It shows ({x}, {y}) to ({}, {}) of the whole screen below: the point (u, v) on it is ({x} + {a:.3} u, {y} + {b:.3} v) there. x and y in your answer always count on the whole screen. {}x{} pixels:",
+            on(area[2], k.0), on(area[3], k.1), sides.0, sides.1
+        );
+        Some(View { area, size: enc, ring: None, text, once: true })
+    }
+
     /// The screen in two halves that overlap: side by side, or one above the other if it stands upright. None if they would show hardly
     /// more, as on a small screen, which arrives with all its pixels anyway.
     pub fn halves(&self) -> Vec<View> {
@@ -466,5 +500,17 @@ mod tests {
         };
         let (dot, red) = (mean(&|c| c.0.iter().all(|&v| v < 40)), mean(&|c| c.0[0] > 180 && c.0[1] < 90));
         assert!((dot.0 - red.0).abs() < 3.0 && (dot.1 - red.1).abs() < 3.0, "{dot:?} {red:?}");
+    }
+
+    #[test]
+    fn diff_crop_stays_compact_and_skips_full_screen_changes() {
+        // 2880x1800 @ 200% downscaled to 640p eco whole frame (~1024x640)
+        let eco_whole = Whole { screen: (2880, 1800), sent: (1024, 640), scale: 2.0, limit: Limit::Known };
+        let small_menu = eco_whole.changed([1000, 400, 1320, 620]).expect("localized change produces sharp crop");
+        assert!(small_menu.once, "diff crop must not stay in history");
+        assert!(small_menu.size.0 <= 640 && small_menu.size.1 <= 640, "{small_menu:?}");
+        assert!(small_menu.text.contains("changed since the last screenshot"), "{}", small_menu.text);
+        // Full-screen change (> 38% area) is skipped so we don't send a redundant crop
+        assert!(eco_whole.changed([0, 0, 2400, 1400]).is_none());
     }
 }

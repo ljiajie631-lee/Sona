@@ -235,6 +235,30 @@ impl Frame {
         Some(out)
     }
 
+    /// Bounding box `[left, top, right, bottom]` of 64x64 tiles that changed relative to `prev`,
+    /// together with the fraction of tiles that changed (`0.0..=1.0`). None if displays differ or nothing changed.
+    pub fn diff_region(&self, prev: &Frame) -> Option<([u32; 4], f64)> {
+        let diff = self.tile_diff(prev, None)?;
+        let (tw, th) = self.tiles();
+        let (mut x0, mut y0, mut x1, mut y1) = (tw, th, 0usize, 0usize);
+        let mut changed = 0usize;
+        for (i, &n) in diff.iter().enumerate() {
+            if n > 0 {
+                let (tx, ty) = (i % tw, i / tw);
+                x0 = x0.min(tx);
+                y0 = y0.min(ty);
+                x1 = x1.max(tx + 1);
+                y1 = y1.max(ty + 1);
+                changed += 1;
+            }
+        }
+        if changed == 0 {
+            return None;
+        }
+        let bounds = [(x0 * TILE) as u32, (y0 * TILE) as u32, ((x1 * TILE) as u32).min(self.w), ((y1 * TILE) as u32).min(self.h)];
+        Some((bounds, changed as f64 / diff.len().max(1) as f64))
+    }
+
     /// The point on the picture of this frame that is uploaded in size `sent`, for a point on the virtual desktop; it may lie outside.
     pub fn from_desktop(&self, x: f32, y: f32, sent: (u32, u32)) -> (i32, i32) {
         let k = sent.0 as f32 / self.w as f32;
@@ -1304,5 +1328,22 @@ pub mod tests {
         assert!(st.settle(t, s, || false));
         assert!(t.elapsed() >= ms(400) && t.elapsed() < ms(480), "never-ending motion hits the cap");
         h.join().unwrap();
+    }
+
+    #[test]
+    fn diff_region_finds_localized_ui_change() {
+        let base = flat(640, 384, 30);
+        assert!(base.diff_region(&base).is_none(), "identical frame has no diff");
+        let mut next = flat(640, 384, 30);
+        // Paint a localized 80x40 popup inside tile (2, 1)..(3, 1)
+        for y in 70..110usize {
+            for x in 140..220usize {
+                let i = (y * 640 + x) * 4;
+                next.bgra[i..i + 3].copy_from_slice(&[240, 240, 240]);
+            }
+        }
+        let (bounds, ratio) = next.diff_region(&base).expect("localized diff detected");
+        assert_eq!(bounds, [128, 64, 256, 128]);
+        assert!(ratio > 0.01 && ratio < 0.1, "ratio {ratio}");
     }
 }

@@ -627,6 +627,7 @@ impl Window {
                     crate::ui::front(crate::ui::Front::Zoom(pct));
                 }
             }
+            "refresh" => self.state(),
             "close" => drop(unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) }),
             _ => {}
         }

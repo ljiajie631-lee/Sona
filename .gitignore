@@ -23,6 +23,7 @@ venv/
 *.tmp.*
 .env
 .taste-skill/
+.serena/
 SONA-HANDOFF.md
 重启弦音.cmd
 

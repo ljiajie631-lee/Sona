@@ -88,6 +88,68 @@ fn as_kept(message: &mut Value) {
     }
 }
 
+/// Replacement text when an older screenshot is batch-pruned from client-side history.
+const OMITTED_SCREENSHOT: &str = "[Earlier screenshot omitted]";
+
+/// Fast check before JSON parsing: does a serialized history item contain an inline base64 image?
+fn has_inline_image(raw: &str) -> bool {
+    raw.contains("data:image/") || (raw.contains("\"type\":\"image\"") && raw.contains("\"base64\""))
+}
+
+/// Replace inline image blocks inside a serialized `role: "user"` item with a short text marker.
+/// Never touches assistant messages, reasoning/thoughts, tool calls, or tool results.
+fn strip_item_images(raw: &str) -> Option<(Arc<str>, usize)> {
+    let mut v: Value = serde_json::from_str(raw).ok()?;
+    if v.get("role").and_then(Value::as_str) != Some("user") {
+        return None;
+    }
+    let parts = v.get_mut("content")?.as_array_mut()?;
+    let mut stripped = 0usize;
+    for part in parts.iter_mut() {
+        let Some(ty) = part.get("type").and_then(Value::as_str) else { continue };
+        match ty {
+            "input_image" => {
+                *part = json!({"type": "input_text", "text": OMITTED_SCREENSHOT});
+                stripped += 1;
+            }
+            "image_url" | "image" => {
+                *part = json!({"type": "text", "text": OMITTED_SCREENSHOT});
+                stripped += 1;
+            }
+            _ => {}
+        }
+    }
+    if stripped == 0 {
+        return None;
+    }
+    let next: Arc<str> = v.to_string().into();
+    let saved = raw.len().saturating_sub(next.len());
+    Some((next, saved))
+}
+
+/// Cache-friendly batch image compaction: leaves `said` completely untouched until at least
+/// `keep + batch` screenshot-bearing items accumulate, then strips all but the newest `keep`
+/// in one batch so turns between compactions retain 100% prefix cache hits.
+fn compact_old_images(said: &mut [Arc<str>], keep: usize, batch: usize) -> (usize, usize) {
+    if keep == 0 || batch == 0 {
+        return (0, 0);
+    }
+    let img_idx: Vec<usize> = said.iter().enumerate().filter_map(|(i, s)| has_inline_image(s).then_some(i)).collect();
+    if img_idx.len() < keep + batch {
+        return (0, 0);
+    }
+    let drop_n = img_idx.len() - keep;
+    let (mut dropped, mut saved) = (0usize, 0usize);
+    for &i in &img_idx[..drop_n] {
+        if let Some((next, bytes)) = strip_item_images(&said[i]) {
+            said[i] = next;
+            dropped += 1;
+            saved += bytes;
+        }
+    }
+    (dropped, saved)
+}
+
 /// The question for a service with a language of its own. `body`: all of it except what was said. `said`: that, one after the other, as the
 /// service has it.
 fn in_its_words(m: &Manner, body: &Value, said: &str) -> Bytes {
@@ -126,6 +188,8 @@ pub struct Line {
     service: Option<Arc<Service>>,
     /// There is only the lane without a name.
     single: bool,
+    /// Optional cache-friendly batch image pruning `(keep_recent, batch_size)` for client-side histories.
+    prune: Option<(usize, usize)>,
     state: Arc<Mutex<State>>,
 }
 
@@ -143,7 +207,7 @@ fn last(kind: &str) -> bool {
 impl Line {
     /// `url`: the address for ordinary requests.
     pub fn new(url: &str, auth: Auth, log: Log) -> Self {
-        Self { url: url.replacen("http", "ws", 1), auth, log, http: None, service: None, single: false, state: Arc::default() }
+        Self { url: url.replacen("http", "ws", 1), auth, log, http: None, service: None, single: false, prune: None, state: Arc::default() }
     }
 
     /// Without names for the lanes, if that is so.
@@ -157,7 +221,13 @@ impl Line {
 
     /// For a service that remembers nothing.
     pub fn telling_all(to: Provider, auth: Auth, log: Log, http: reqwest::Client) -> Self {
-        Self { url: String::new(), auth, log, http: Some((http, to)), service: None, single: false, state: Arc::default() }
+        Self { url: String::new(), auth, log, http: Some((http, to)), service: None, single: false, prune: None, state: Arc::default() }
+    }
+
+    /// Compact old screenshots in batches `(keep_recent, batch_size)` so turns between compactions
+    /// preserve byte-identical prefixes for upstream KV/prompt caching.
+    pub fn with_image_pruning(self, keep: usize, batch: usize) -> Self {
+        Self { prune: (keep > 0 && batch > 0).then_some((keep, batch)), ..self }
     }
 
     pub fn service(&self) -> Option<&Arc<Service>> {
@@ -417,6 +487,12 @@ impl Line {
     fn keep(&self, number: u64, id: &Value, answer: Vec<Value>, mut said: Vec<Arc<str>>) {
         let Some(id) = id.as_str() else { return };
         said.extend(answer.into_iter().map(|i| i.to_string().into()));
+        if let Some((keep, batch)) = self.prune {
+            let (dropped, saved) = compact_old_images(&mut said, keep, batch);
+            if dropped > 0 {
+                self.log.ev("images_pruned", json!({"dropped": dropped, "kept": keep, "saved_kb": saved / 1024}));
+            }
+        }
         let mut s = self.state.lock().unwrap();
         if s.number == number {
             s.told.push_back((id.into(), said));
@@ -703,5 +779,77 @@ pub mod tests {
         assert!(c.events.recv().await.is_none() && l.number().is_none());
         assert!(connected(&l).await > n && l.ask(n, json!({}), None).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batch_image_pruning_preserves_prefix_until_threshold_then_compacts_all_formats() {
+        let fake_b64 = "A".repeat(4000);
+        let resp_user = |n: usize| -> Arc<str> {
+            json!({"role": "user", "content": [
+                {"type": "input_text", "text": format!("turn {n}")},
+                {"type": "input_image", "image_url": format!("data:image/jpeg;base64,{fake_b64}"), "detail": "original"}
+            ]})
+            .to_string()
+            .into()
+        };
+        let chat_user = |n: usize| -> Arc<str> {
+            json!({"role": "user", "content": [
+                {"type": "text", "text": format!("chat {n}")},
+                {"type": "image_url", "image_url": {"url": format!("data:image/jpeg;base64,{fake_b64}")}}
+            ]})
+            .to_string()
+            .into()
+        };
+        let claude_user = |n: usize| -> Arc<str> {
+            json!({"role": "user", "content": [
+                {"type": "text", "text": format!("claude {n}")},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": fake_b64}}
+            ]})
+            .to_string()
+            .into()
+        };
+        let assistant_thought = |n: usize| -> Arc<str> {
+            json!({"role": "assistant", "reasoning_content": format!("plan {n}"), "content": ""}).to_string().into()
+        };
+
+        // Keep newest 2, compact in batches of 4 -> threshold is 6 images
+        let mut said: Vec<Arc<str>> = vec![];
+        for n in 1..=5 {
+            said.push(match n % 3 {
+                1 => resp_user(n),
+                2 => chat_user(n),
+                _ => claude_user(n),
+            });
+            said.push(assistant_thought(n));
+            let snapshot = said.clone();
+            assert_eq!(compact_old_images(&mut said, 2, 4), (0, 0), "turn {n} must not mutate prefix for cache hits");
+            assert_eq!(said, snapshot);
+        }
+
+        // Turn 6 hits threshold 6: turns 1..4 compacted in one batch, turns 5..6 kept intact, assistant thoughts untouched
+        let before_bytes: usize = said.iter().map(|s| s.len()).sum();
+        said.push(resp_user(6));
+        said.push(assistant_thought(6));
+        let (dropped, saved) = compact_old_images(&mut said, 2, 4);
+        assert_eq!(dropped, 4);
+        assert!(saved > 15_000, "saved {saved} bytes");
+        let after_bytes: usize = said.iter().map(|s| s.len()).sum();
+        assert!(after_bytes < before_bytes, "compacted history shrinks significantly");
+        // Turns 1..4 (indices 0, 2, 4, 6) have images replaced, assistant items (1, 3, 5, 7, 9, 11) are untouched
+        for i in [0usize, 2, 4, 6] {
+            assert!(!has_inline_image(&said[i]) && said[i].contains(OMITTED_SCREENSHOT), "index {i}: {}", said[i]);
+        }
+        for i in [1usize, 3, 5, 7, 9, 11] {
+            assert!(said[i].contains("\"reasoning_content\""), "assistant thought must stay intact at {i}");
+        }
+        // Newest 2 screenshots (turns 5 & 6 at indices 8 & 10) stay full resolution
+        assert!(has_inline_image(&said[8]) && has_inline_image(&said[10]));
+        // Subsequent turns 7..9 again stay byte-identical (cache hits!) until 6 images accumulate again
+        for n in 7..=9 {
+            said.push(resp_user(n));
+            let before = said.clone();
+            assert_eq!(compact_old_images(&mut said, 2, 4), (0, 0));
+            assert_eq!(said, before);
+        }
     }
 }

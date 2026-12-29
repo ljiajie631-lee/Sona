@@ -16,6 +16,7 @@ session = true                     # keep one conversation going; false: every r
 film = true                        # the model may ask what came and went on the screen, after a step or during the last 20 s; kept in memory only, up to 96 MB
 # max_parallel = 3                 # openai: 1. Concurrent requests while the user is speaking
 hedge_ms = 2500                    # send a second request when one shows no activity for this long, and further ones later and later
+eco = false                        # save tokens: disable double-sends and speculative calls, use standard tier, lower screenshot height, batch-prune old screenshots while preserving prompt cache
 
 [provider.openai]
 auth = "api_key"                   # api_key | chatgpt: use a ChatGPT plan, after `sayhand login`

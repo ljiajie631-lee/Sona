@@ -62,6 +62,10 @@ const FIRST_LOOK: Duration = Duration::from_millis(800);
 /// The two values of `tier` that OpenAI's window offers.
 pub const FAST: &str = "fast";
 pub const STANDARD: &str = "default";
+/// Eco mode token-saving limits: lower screenshot heights and higher hedge patience.
+pub const ECO_OPENAI_HEIGHT: u32 = 480;
+pub const ECO_OTHER_HEIGHT: u32 = 640;
+pub const ECO_HEDGE_MS: u64 = 6000;
 
 /// What the user reads: the interface, and what is written to them.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -118,7 +122,7 @@ section!(Hotkeys { toggle: String = "ctrl+alt+shift+f9".into(), confirm: String 
 section!(Audio { microphone: String = String::new() });
 section!(Mouse { size: u32 = 20, rest_s: f64 = 4.0, speed: Speed = Speed::Fast, fast_ms: Way = [180.0, 260.0, 520.0], in_a_row_ms: Way = [110.0, 170.0, 320.0], slow_ms: Way = [380.0, 800.0, 1300.0], still_ms: u64 = 50, patience_ms: u64 = 2000, stroke_ms: u64 = 60 });
 section!(Keyboard { letter_ms: u64 = 15 });
-section!(Model { provider: String = OPENAI.into(), session: bool = true, quick: bool = true, film: bool = true, max_parallel: usize = 3, hedge_ms: u64 = 2500 });
+section!(Model { provider: String = OPENAI.into(), session: bool = true, quick: bool = true, film: bool = true, max_parallel: usize = 3, hedge_ms: u64 = 2500, eco: bool = false });
 
 // USD per 1M tokens of a model the program does not know; all 0: its own table counts.
 section!(Price { input: f64 = 0.0, cached: f64 = 0.0, written: f64 = 0.0, output: f64 = 0.0 });
@@ -286,6 +290,8 @@ pub struct Provider {
     pub loose: Arc<AtomicBool>,
     /// Whether the fast tier can be had with this key. A plan has its own.
     pub fast: Arc<Fast>,
+    /// Eco token-saving mode is active for this provider.
+    pub eco: bool,
 }
 
 /// Where a part of an API is, whether the address was written with a slash at its end or not.
@@ -300,16 +306,16 @@ impl Provider {
         match api {
             Api::OpenAi => Self {
                 name: s(OPENAI), api, auth: AuthMode::ApiKey, model: s("gpt-6.1-terra"), effort: s("none"), think: s("medium"), tier: s("fast"), pace: Pace::Normal, small_height: 600, halves: false, show_press: false, second_look: false, second_look_times: 1, precise: false, red_cross: false, ahead: false, twice: false, plain_after_ms: 0, keep_tokens: 32_000,
-                url: s(OPENAI_URL), key_env: s("OPENAI_API_KEY"), live: String::new(), transcribe: s(OPENAI), price: Price::default(), loose: Arc::default(), fast: Arc::default(),
+                url: s(OPENAI_URL), key_env: s("OPENAI_API_KEY"), live: String::new(), transcribe: s(OPENAI), price: Price::default(), loose: Arc::default(), fast: Arc::default(), eco: false,
             },
             Api::DeepSeek => Self {
                 name: s(DEEPSEEK), api, auth: AuthMode::ApiKey, model: s("deepseek-flash"), effort: s("none"), think: s("high"), tier: String::new(), pace: Pace::Fast, small_height: 0, halves: false, show_press: true, second_look: true, second_look_times: 1, precise: false, red_cross: true, ahead: true, twice: true, plain_after_ms: 4000, keep_tokens: 48_000,
-                url: s(DEEPSEEK_URL), key_env: s("DEEPSEEK_API_KEY"), live: String::new(), transcribe: s(DEEPSEEK), price: Price::default(), loose: Arc::default(), fast: Arc::default(),
+                url: s(DEEPSEEK_URL), key_env: s("DEEPSEEK_API_KEY"), live: String::new(), transcribe: s(DEEPSEEK), price: Price::default(), loose: Arc::default(), fast: Arc::default(), eco: false,
             },
             // where it is and what it is called has to be entered
             Api::Custom => Self {
                 name: s(CUSTOM), api, auth: AuthMode::ApiKey, model: String::new(), effort: s("none"), think: s("medium"), tier: String::new(), pace: Pace::Normal, small_height: 0, halves: false, show_press: false, second_look: true, second_look_times: 1, precise: false, red_cross: true, ahead: false, twice: false, plain_after_ms: 0, keep_tokens: 24_000,
-                url: String::new(), key_env: s("SAYHAND_CUSTOM_KEY"), live: String::new(), transcribe: s(OPENAI), price: Price::default(), loose: Arc::default(), fast: Arc::default(),
+                url: String::new(), key_env: s("SAYHAND_CUSTOM_KEY"), live: String::new(), transcribe: s(OPENAI), price: Price::default(), loose: Arc::default(), fast: Arc::default(), eco: false,
             },
         }
     }
@@ -442,7 +448,12 @@ impl Config {
 
     /// What a run goes by, for the log.
     pub fn for_the_log(&self) -> serde_json::Value {
-        serde_json::json!({"plan": self.provider.auth == AuthMode::Chatgpt, "line": self.model.session, "at_a_time": self.model.max_parallel, "pictures": self.log.pictures, "own": self.own})
+        serde_json::json!({"plan": self.provider.auth == AuthMode::Chatgpt, "line": self.model.session, "at_a_time": self.model.max_parallel, "eco": self.model.eco, "pictures": self.log.pictures, "own": self.own})
+    }
+
+    /// Cache-friendly batch image pruning window `(keep_recent, batch_size)` for client-side histories.
+    pub fn image_window(&self) -> (usize, usize) {
+        if self.model.eco { (2, 4) } else { (4, 6) }
     }
 
     /// The language the user reads.
@@ -529,7 +540,7 @@ impl Config {
             c.model.provider = p.into();
         }
         // a provider that does not exist is reported later
-        if !c.named(&c.model.provider).is_ok_and(|p| p.pace == Pace::Normal) {
+        if !c.model.eco && !c.named(&c.model.provider).is_ok_and(|p| p.pace == Pace::Normal) {
             return Ok(c);
         }
         let (mut all, more): (Table, Table) = (toml::from_str(text).map_err(|e| e.to_string())?, toml::from_str(ONE_BY_ONE).map_err(|e| e.to_string())?);
@@ -546,6 +557,9 @@ impl Config {
         self.gather();
         self.provider = self.named(&self.model.provider)?;
         self.provider.auth = auth.unwrap_or(self.provider.auth);
+        if self.model.eco {
+            self.apply_eco();
+        }
         let p = &self.provider;
         let ear = match self.hear.by.as_deref().map(str::trim) {
             Some(by) if by.eq_ignore_ascii_case(NOBODY) => None,
@@ -561,6 +575,34 @@ impl Config {
         self.heard_by(ear, always);
         self.check()?;
         Ok(self)
+    }
+
+    /// Enforce token-saving limits when `[model] eco = true`: disable speculative/duplicate requests,
+    /// prefer standard tier, downscale full-screen screenshots, and cap conversation growth.
+    fn apply_eco(&mut self) {
+        self.model.max_parallel = 1;
+        self.model.hedge_ms = self.model.hedge_ms.max(ECO_HEDGE_MS);
+        let p = &mut self.provider;
+        p.eco = true;
+        p.pace = Pace::Normal;
+        p.twice = false;
+        p.ahead = false;
+        p.plain_after_ms = 0;
+        p.halves = false;
+        p.second_look_times = 1;
+        match p.api {
+            Api::OpenAi => {
+                if p.tier == FAST {
+                    p.tier = STANDARD.into();
+                }
+                p.small_height = if p.small_height == 0 { ECO_OPENAI_HEIGHT } else { p.small_height.min(ECO_OPENAI_HEIGHT) };
+                p.keep_tokens = p.keep_tokens.min(18_000);
+            }
+            Api::DeepSeek | Api::Custom => {
+                p.small_height = if p.small_height == 0 { ECO_OTHER_HEIGHT } else { p.small_height.min(ECO_OTHER_HEIGHT) };
+                p.keep_tokens = p.keep_tokens.min(24_000);
+            }
+        }
     }
 
     /// From now on this one hears the user. `always`: also while no key is held.
@@ -652,6 +694,7 @@ impl Config {
             price: l.price.unwrap_or(base.price),
             loose: base.loose,
             fast: base.fast,
+            eco: false,
         })
     }
 
@@ -1359,5 +1402,23 @@ mod tests {
         assert_eq!(own["provider.openai.note"], "changed");
         let own = own_lines("[service.secret_example]\nurl = \"https://secret.example\"\n[provider.custom]\nservice = \"secret_example\"\n");
         assert_eq!(serde_json::Value::from(own), serde_json::json!({"service": "changed", "provider.custom.service": "changed"}));
+    }
+
+    #[test]
+    fn eco_mode_cuts_duplicate_requests_and_caps_resolution() {
+        let gpt = read("[model]\neco = true\n").unwrap();
+        assert!(gpt.model.eco && gpt.provider.eco);
+        assert_eq!((gpt.model.max_parallel, gpt.model.hedge_ms, gpt.provider.tier.as_str(), gpt.provider.small_height, gpt.provider.keep_tokens), (1, ECO_HEDGE_MS, STANDARD, ECO_OPENAI_HEIGHT, 18_000));
+        assert_eq!(gpt.image_window(), (2, 4));
+
+        let ds = read("[model]\nprovider = \"deepseek\"\neco = true\n[provider.deepseek]\nspeed = \"fast\"\nhalves = true\nsecond_look_times = 3\n").unwrap();
+        assert!(ds.provider.eco && ds.provider.one_by_one() && !ds.provider.twice && !ds.provider.ahead && !ds.provider.halves);
+        assert_eq!((ds.model.max_parallel, ds.model.hedge_ms, ds.provider.plain_after_ms, ds.provider.small_height, ds.provider.second_look_times, ds.provider.keep_tokens), (1, ECO_HEDGE_MS, 0, ECO_OTHER_HEIGHT, 1, 24_000));
+
+        let own = read("[model]\nprovider = \"custom\"\neco = true\n[provider.custom]\nurl = \"https://example.com/v1\"\nmodel = \"m\"\nspeed = \"fast\"\n").unwrap();
+        assert!(own.provider.eco && !own.provider.twice && own.provider.small_height == ECO_OTHER_HEIGHT && own.model.max_parallel == 1);
+
+        let normal = read("").unwrap();
+        assert!(!normal.model.eco && !normal.provider.eco && normal.image_window() == (4, 6));
     }
 }

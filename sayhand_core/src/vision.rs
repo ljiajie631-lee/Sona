@@ -890,8 +890,10 @@ impl Vision {
         let silent = self.silence(if a.think || self.ponders() { SILENT_THINKING } else { SILENT });
         *size = a.size;
         let whole = a.size;
-        // what counts in thousandths does not care how large the picture is
-        let encoded_in = frame.as_ref().filter(|_| self.places() == Places::Thousandths).map_or(whole, |f| crops::kept(f.w, f.h, 1.0));
+        // what counts in thousandths does not care how large the picture is; in eco mode downscale to save visual tokens
+        let encoded_in = frame.as_ref().filter(|_| self.places() == Places::Thousandths).map_or(whole, |f| {
+            if self.provider.eco { f.size_in(crate::config::ECO_OTHER_HEIGHT) } else { crops::kept(f.w, f.h, 1.0) }
+        });
         // what a service of the user's own takes for a question nobody knows, so there it is up to the model to say what is small
         let (times, rows) = (self.provider.second_look_times, self.provider.api == Api::DeepSeek);
         // with a look before every press this one would be the second for the same thing
