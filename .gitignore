@@ -1,0 +1,33 @@
+# Build artifacts & compiled binaries (build from source via `python tools/build_native.py`)
+sayhand_core/target/
+sayhand_bin/*.exe
+sayhand_bin/*.com
+sayhand_bin/*.bak
+sayhand_bin/logs/
+sayhand_bin/settings.toml
+Sona.exe
+SonaDesk.exe
+
+# Local pristine upstream asset backups (not redistributed)
+sayhand_core/assets_orig/
+
+# Python caches & virtual environments
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Logs, temporary files & local session notes
+*.log
+*.tmp
+*.tmp.*
+.env
+.taste-skill/
+SONA-HANDOFF.md
+重启弦音.cmd
+
+# OS / IDE metadata
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

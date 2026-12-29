@@ -1,0 +1,17 @@
+name: 使用求助 / Question
+description: 不知道怎么设置、怎么用 · How to set something up or use it
+title: "[Question] "
+labels: ["question"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: 你想做什么，卡在哪里 / What you want to do and where you are stuck
+      description: 请不要贴出 API key。 · Please do not post API keys.
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: 版本和模型 / Version and model
+      placeholder: "0.2.0，DeepSeek"

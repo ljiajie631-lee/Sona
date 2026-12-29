@@ -1,0 +1,89 @@
+name: 问题反馈 / Bug report
+description: 打不开、听不见、点错、中途停住，等等 · Something does not work as it should
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        谢谢反馈！只有带星号的几项必填，其余能填多少填多少。请不要贴出 API key、邮箱或聊天内容。
+        Thanks! Only the fields with an asterisk are required. Please do not post API keys, e-mail addresses or private messages.
+  - type: dropdown
+    id: where
+    attributes:
+      label: 哪方面的问题 / Area
+      options:
+        - 安装或启动 / Installing or starting
+        - 账号、API key、网络 / Account, API key, network
+        - 麦克风或听写 / Microphone or transcription
+        - 点错、点偏、打错字 / Wrong clicks or typing
+        - 任务中途停住或没做完 / Task stops or is not finished
+        - 小球、设置窗口、屏幕标注 / Ball, settings window, annotations
+        - 速度或花费 / Speed or cost
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么 / What happened
+      description: 你说了什么、它做了什么、你本来希望它怎么做。有截图或录屏更好，发之前先遮住隐私内容。 · What you said, what it did, and what you expected. Hide private content in screenshots.
+      placeholder: |
+        我说：“打开记事本，写一句你好”
+        它打开了记事本，但是没有打字，小球一直显示“执行中”
+        我希望它把字打进去
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SayHand 版本 / Version
+      description: 下载的 zip 文件名里的数字。 · The number in the name of the zip file.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: model
+    attributes:
+      label: 用的模型和账号 / Model and account
+      options:
+        - GPT，OpenAI API key
+        - GPT，ChatGPT 订阅 / ChatGPT plan
+        - DeepSeek
+        - 其他兼容服务 / Another compatible service
+        - 还没连接 / Not connected yet
+    validations:
+      required: true
+  - type: dropdown
+    id: talk
+    attributes:
+      label: 说话方式 / How you talk to it
+      options:
+        - 按住说话 / Hold a key
+        - 直接说话 / Just talk
+        - 打字 / Typing
+  - type: dropdown
+    id: often
+    attributes:
+      label: 多久出现一次 / How often
+      options:
+        - 每次都会 / Every time
+        - 有时候 / Sometimes
+        - 只见过一次 / Only once
+  - type: input
+    id: env
+    attributes:
+      label: 电脑环境 / Environment
+      description: Windows 版本、分辨率、缩放比例、几块显示器。点偏的问题请一定填。 · Important for wrong clicks.
+      placeholder: "Windows 11 24H2，2560x1440，缩放 150%，2 块显示器"
+  - type: textarea
+    id: check
+    attributes:
+      label: 检查结果 / Output of the check
+      description: 可选。在 SayHand 的文件夹里打开终端，运行 `.\sayhand check`，把输出贴过来。它不联网，也不会显示 key。 · Optional. Run `.\sayhand check` in the SayHand folder.
+      render: text
+  - type: textarea
+    id: log
+    attributes:
+      label: 日志 / Log
+      description: 可选。`logs` 文件夹里时间最近的 `run-….jsonl`，可以直接拖进来。默认不记录你说的话和打的字；如果你把 `[log] text` 改成过 true，里面会有这些内容，请先检查。 · Optional. The newest `run-….jsonl` in the `logs` folder. If you have set `[log] text = true`, it contains what you said and typed.

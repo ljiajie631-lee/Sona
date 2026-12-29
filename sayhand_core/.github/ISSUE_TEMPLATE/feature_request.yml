@@ -1,0 +1,39 @@
+name: 功能建议 / Feature request
+description: 想要的新功能，或者现有功能可以更好用的地方 · Something new, or something that could work better
+title: "[Idea] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 哪方面 / Area
+      options:
+        - 界面和设置 / Interface and settings
+        - 模型和服务商 / Models and providers
+        - 速度和花费 / Speed and cost
+        - 语音 / Voice
+        - 操作电脑 / Operating the PC
+        - 安全和隐私 / Safety and privacy
+        - 文档 / Documentation
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: 现在哪里不方便 / What is the problem
+      description: 你在做什么的时候遇到的。 · What you were doing when you noticed it.
+      placeholder: 用 API key 时，在界面里看不到今天花了多少钱
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你希望怎样 / What you would like
+      description: 可选。没想好也没关系。 · Optional.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: 愿意帮忙吗 / Would you like to help
+      options:
+        - label: 我想自己来实现，可以先讨论方案 / I would like to implement this and discuss it first

@@ -1,0 +1,1139 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Sona</title>   
+<!-- The inside of the settings window. src/settings_window.rs puts the pictures in and shows it; nothing here is loaded from the network.
+     The page keeps no settings: it draws what the program tells it (state) and sends back what was pressed (tell). -->
+<style>
+:root{--bg:#faf9f6;--ink:#24211e;--sub:#7a736a;--line:rgba(36,33,30,.085);--soft:#f0eee9;--over:#e8e5de;--down:#dfdbd2;--btn:#282522;--thumb:#ffffff;--bad:#b3261e;--out:cubic-bezier(.22,.9,.28,1);--spring:cubic-bezier(.3,1.35,.45,1)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--bg)}
+body{font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;font-size:15px;line-height:1.6;color:var(--ink);user-select:none;cursor:default}
+button,input,textarea{font:inherit;color:inherit}
+button{border:0;background:none;padding:0;text-align:left;cursor:default}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px;border-radius:6px}
+h1{margin:0;font-size:26px;line-height:1.35;font-weight:500;letter-spacing:-.01em}
+main{position:relative;height:100%;display:flex;flex-direction:column;padding:0 34px 26px}
+main>header{height:44px;flex:none;margin:0 -14px;display:flex;justify-content:space-between;align-items:center}
+main.is-home>header{height:20px}
+main>header .txt{padding:0 14px}
+main.in>:not(header){animation:in .42s var(--out) backwards}
+main.in>:nth-child(3){animation-delay:.04s}
+main.in>:nth-child(n+4){animation-delay:.08s}
+main.back>:not(header){--from:-18px}
+@keyframes in{from{opacity:0;transform:translateX(var(--from,18px))}}
+
+/* Option C Asymmetric Hero: Left Ceramic Emblem + Quiet Size Control, Right 2 Stacked Clean Model Cards */
+.hero-c{display:flex;align-items:center;gap:20px;margin:2px 0 4px;flex:none}
+.hero-left{width:112px;flex:none;display:flex;flex-direction:column;align-items:center;gap:10px}
+.hero-slot{width:98px;height:98px;flex:none}
+.hero-size{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub);line-height:1}
+.size-track{position:relative;width:62px;height:6px;border-radius:999px;background:#e8e4db;flex:none;cursor:pointer}
+.size-fill{position:absolute;left:0;top:0;bottom:0;min-width:6px;border-radius:999px;background:linear-gradient(90deg,#e67346 0%,#e0623f 100%);pointer-events:none;transition:filter .15s}
+.hero-size:hover .size-fill{filter:brightness(1.07)}
+.size-track input{position:absolute;inset:-8px 0;width:100%;height:22px;opacity:0;margin:0;cursor:ew-resize}
+.size-track:has(input:focus-visible){box-shadow:0 0 0 2px var(--bg),0 0 0 3.5px var(--ink)}
+.hero-size output{min-width:28px;text-align:right;font-variant-numeric:tabular-nums}
+.hero-models{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
+.mcard{position:relative;width:100%;padding:12px 15px 13px;border:1px solid transparent;border-radius:16px;background:var(--soft);display:flex;flex-direction:column;gap:2px;min-width:0;transition:background .2s,transform .14s,border-color .2s}
+.mcard:hover{background:var(--over)}
+.mcard:active{transform:scale(.98)}
+.mcard .mtop{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:var(--sub);line-height:1.3}
+.mcard .mtop svg{opacity:.55;transition:transform .18s var(--out),opacity .18s}
+.mcard:hover .mtop svg{transform:translateX(2px);opacity:.9}
+.mcard b{font-weight:500;font-size:16px;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink)}
+.mcard small{font-size:12px;line-height:1.35;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mcard.miss{background:none;border:1.5px dashed rgba(122,115,106,.45)}
+.mcard.miss:hover{background:var(--soft)}
+
+#ball{position:absolute;left:50%;top:0;width:200px;height:200px;margin-left:-100px;pointer-events:none;transition:transform .7s var(--out),opacity .3s;--v:0}
+#ball i{position:absolute;inset:0;background:center/100% no-repeat}
+#ball .b{background-image:url({{ball}})}
+#ball .l{background-image:url({{light}});opacity:calc(var(--v)*.9);transition:opacity .12s}
+#ball .p{background-image:url({{pen}});transition:transform .12s}
+#ball .halo{inset:12px 20px 28px 12px;border-radius:50%;background:conic-gradient(from 40deg,#cdd6f6,#eadcf3,#fbe6d8,#dfeaf6,#cdd6f6);filter:blur(14px);opacity:calc(var(--v)*1.1);transform:scale(calc(1 + var(--v)*.42));transition:transform .12s linear,opacity .12s linear}
+#ball .ring{inset:18px 26px 34px 18px;border-radius:50%;border:1.5px solid var(--ink);opacity:0}
+#ball.tap .p{animation:tap .48s ease-in-out}
+#ball.tap .b{animation:press .48s ease-in-out}
+#ball.tap .l{animation:lit .52s ease-out}
+#ball.tap .ring{animation:ring .62s ease-out}
+@keyframes press{24%{transform:scale(.93)}54%{transform:scale(1.035)}78%{transform:scale(.994)}}
+@keyframes tap{24%{transform:translate(5%,5%) scale(.95)}54%{transform:translate(-2%,-2%)}78%{transform:translate(.5%,.5%)}}
+@keyframes lit{0%,16%{opacity:0}36%{opacity:.85}}
+@keyframes ring{0%,20%{opacity:0;transform:scale(.9)}32%{opacity:.32}100%{opacity:0;transform:scale(1.3)}}
+.said{height:22px;margin:2px 0 8px;text-align:center;font-size:13px;color:var(--sub);flex:none}
+.said span{display:inline-flex;align-items:center;gap:6px;animation:up .32s var(--out)}
+@keyframes up{from{opacity:0;transform:translateY(6px)}}
+.rows{border-top:1px solid var(--line);flex:none}
+
+.rows.many{margin:0 -14px;padding:0 14px;border-top:0;background:linear-gradient(var(--line) 0 0) 14px 0/calc(100% - 28px) 1px no-repeat;overflow:hidden auto;flex:0 1 auto;min-height:56px;scrollbar-width:thin;scrollbar-color:#d4d0c8 transparent}
+.row{position:relative;display:flex;align-items:center;gap:14px;width:100%;min-height:56px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
+.row>*{position:relative}
+.rows.close .row{min-height:52px;padding:4px 0}
+.close .seg{height:38px}
+.close .thumb{height:32px}
+.close .seg:active .thumb{height:30px}
+.row.dim>*{opacity:.32}
+.row .fill>.tiny{display:block;line-height:1.35;margin-top:-1px}
+.row.less:not(.now) .seg button[aria-pressed=false]:not(:hover){color:#b3b6be}
+.row>:first-child{flex:none}
+.row .fill{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.row .note{flex:1;min-width:0;text-align:right;color:var(--sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.row>.what{position:static;flex:1;display:flex;align-items:center;gap:4px;overflow:visible}
+.about{width:32px;height:32px;display:grid;place-items:center;border-radius:50%;color:var(--sub);transition:color .15s,background .15s}
+.about:hover{color:var(--ink);background:var(--over)}
+.about:focus-visible{outline-offset:-2px;border-radius:50%}
+.tip{position:absolute;z-index:3;left:0;right:0;top:calc(100% - 4px);width:fit-content;padding:11px 15px;border-radius:14px;background:#fff;box-shadow:0 0 0 .5px rgba(24,28,38,.18),0 14px 36px rgba(24,28,38,.18);font-size:14px;line-height:1.6;white-space:pre-line;pointer-events:none;visibility:hidden;opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .2s var(--out),visibility .15s}
+.tip.up{top:auto;bottom:calc(100% - 4px);transform:translateY(4px)}
+.about:hover+.tip,.about:focus-visible+.tip{visibility:visible;opacity:1;transform:none}
+
+button.row::before,.who>button:first-child::before{content:"";position:absolute;inset:3px -14px;border-radius:12px;transition:background .15s}
+button.row:not(:disabled):hover::before,.who:hover>button:first-child:not(:disabled)::before{background:var(--over)}
+button.row:not(:disabled):active::before,.who>button:first-child:not(:disabled):active::before{background:var(--down);transition:none}
+button.row:active>*{transform:scale(.985)}
+button.row:focus-visible,.who>button:first-child:focus-visible{outline:none}
+button.row:focus-visible::before,.who>button:first-child:focus-visible::before{outline:2px solid var(--ink);outline-offset:-2px}
+.tick path{stroke-dasharray:20;stroke-dashoffset:0}
+.new .tick path{animation:tick .34s .06s var(--out) backwards}
+@keyframes tick{from{stroke-dashoffset:20}}
+
+.seg{--c:92px;position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:var(--c);height:42px;padding:3px;border-radius:12px;background:var(--soft)}
+.seg button{position:relative;z-index:1;text-align:center;border-radius:9px;font-size:14px;color:var(--sub);transition:color .2s,transform .12s}
+.seg button:hover{color:var(--ink)}
+.seg button:active{transform:scale(.95)}
+.seg button[aria-pressed=true]{color:var(--ink);font-weight:500}
+.thumb{position:absolute;top:3px;left:3px;width:var(--c);height:36px;border-radius:9px;background:var(--thumb);box-shadow:0 1.5px 5px rgba(32,28,24,.11),0 0 0 .5px rgba(36,33,30,.07);transition:transform .34s var(--spring)}
+.seg:active .thumb{height:34px;top:4px}
+.go{width:100%;min-height:52px;border-radius:14px;background:var(--btn);color:#faf9f6;font-size:15.5px;text-align:center;transition:background .2s,transform .12s;flex:none}
+.go:hover{background:#3c3732}
+.go:active{transform:scale(.975);background:#1c1917}
+.go:disabled{background:var(--soft);color:var(--sub);transform:none}
+.go.plain{background:var(--soft);color:var(--ink)}
+.go.plain:hover{background:var(--over)}
+.go.plain:active{background:var(--down)}
+.txt{min-height:44px;color:var(--sub);font-size:14px;transition:color .15s,transform .12s}
+.txt:hover{color:var(--ink)}
+.txt:active{transform:scale(.95)}
+.txt.sure{color:var(--ink);font-weight:600}
+.ico{width:44px;height:44px;display:grid;place-items:center;color:var(--sub);transition:color .15s,transform .12s}
+.ico:hover{color:var(--ink)}
+.ico:active{transform:scale(.88)}
+.foot{display:flex;align-items:center;gap:22px;margin:auto 0 -16px}
+.low{display:flex;justify-content:space-between;margin:auto 0 -16px}
+.mid{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center}
+.end{margin-top:auto}
+.center{text-align:center}
+.field{display:flex;align-items:center;height:52px;margin-top:28px;padding-left:16px;border-radius:14px;background:var(--soft);flex:none}
+.field input{flex:1;min-width:0;height:44px;border:0;background:none;user-select:text;cursor:text}
+.field button{min-height:44px;padding:0 18px}
+.field:focus-within{box-shadow:0 0 0 1.5px var(--ink)}
+.bad{margin:12px 0 0;color:var(--bad);font-size:14px}
+.field input:focus-visible{outline:none}
+input::placeholder{color:#7b7e88}
+input::-ms-reveal{display:none}
+
+.bars{display:flex;gap:3px;align-items:center;height:18px}
+.bars i{width:3px;height:100%;border-radius:2px;background:var(--ink);transform:scaleY(.18);opacity:.22;transition:transform .1s,opacity .1s}
+.seg.wide{grid-auto-columns:1fr;width:100%;margin-top:20px;flex:none}
+.seg.wide .thumb{width:calc((100% - 6px)/var(--n))}
+
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:none}
+.card{position:relative;height:122px;padding:13px 16px 14px;border:1.5px solid transparent;border-radius:18px;background:var(--soft);display:flex;flex-direction:column;min-width:0;transition:background .25s,transform .14s}
+.card:hover{background:var(--over)}
+.card:active{transform:scale(.97)}
+.card .top{display:flex;justify-content:space-between;align-items:flex-start;font-size:14px;color:var(--sub);margin-bottom:auto}
+.card .top svg{color:var(--ink)}
+.card b,.card small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card b{font-weight:400;font-size:20px;line-height:1.35}
+.card b.long{font-size:16px;line-height:1.3;white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.card small,.tiny{font-size:13px;color:var(--sub)}
+.card.miss{background:none;border:1.5px dashed #a9adb7}
+.card.miss:hover{background:var(--soft)}
+.card.miss .top svg{color:#a9adb7}
+
+.who{position:relative;display:flex;align-items:center;gap:12px;min-height:66px;border-bottom:1px solid var(--line);font-size:16px}
+.who>button:first-child{flex:1;min-width:0;min-height:58px;display:flex;flex-direction:column;justify-content:center;line-height:1.45}
+.who>button:first-child>*{position:relative;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who>*{pointer-events:none}
+.who>button{pointer-events:auto}
+.who .txt{position:relative;min-height:36px;padding:0 10px;border-radius:10px;transition:color .15s,background .15s,transform .12s}
+.who .txt:hover{background:var(--down)}
+.who .to{position:relative;display:flex;align-items:center;gap:8px;font-size:14px;color:var(--sub)}
+.note1{margin:18px 0 0;font-size:14px;color:var(--sub);line-height:1.55}
+.form{margin-top:18px;display:grid;gap:10px;flex:none}
+.form .field{margin:0;padding-left:16px}
+.form label{width:66px;flex:none;color:var(--sub);font-size:14px}
+.form .field.off{box-shadow:0 0 0 1.5px var(--bad)}
+
+.form .field{position:relative}
+.field .turn{padding:0 14px 0 6px;pointer-events:none}
+.pop.names{left:0;right:0;top:calc(100% + 6px);max-height:none}
+.pop.names div{display:flex;align-items:center;gap:10px;min-height:40px;padding:8px 12px;border-radius:10px;font-size:15px;line-height:1.4}
+.pop.names div.at{background:var(--over)}
+.pop.names div:active{background:var(--down)}
+.names .is{flex:1;min-width:0;overflow-wrap:anywhere}
+.names .of{color:var(--sub)}
+.names .tiny{display:block}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:18px;flex:none}
+.go.plain.sure{color:var(--bad)}
+.none{margin:12px 0 0 2px;font-size:13px;color:var(--sub)}
+.got{display:flex;gap:9px;align-items:flex-start;margin:16px 0 0;font-size:15px;line-height:1.55;animation:up .32s var(--out)}
+.got span:first-child{flex:none;margin-top:3px}
+.got.no{color:var(--bad)}
+.why{margin:10px 0 0;font-size:15px;line-height:1.6;color:var(--sub);white-space:pre-line}
+.line1{margin:6px 0 0;text-align:center;font-size:14px;line-height:1.55;color:var(--sub);white-space:pre-line}
+.fine{display:flex;justify-content:center;align-items:center;gap:14px;min-height:44px;font-size:13px;color:var(--sub);flex:none}
+.fine .txt{font-size:13px;text-decoration:underline;text-decoration-color:#c5c8cf;text-underline-offset:4px}
+
+#ball i{transition:opacity .5s,transform .12s}
+#ball.hand .b{opacity:.38}
+#ball.ear .p{opacity:.13}
+#ball.ear .halo{inset:9%;border-radius:28%;filter:blur(9px);background:#ff9447;box-shadow:0 0 22px 10px #ff7536;animation:hum 1.5s ease-in-out infinite}
+#ball.ear .ring{inset:10%;border-radius:25%;border:3px solid #ff8437;animation:ripple 1.5s ease-out infinite}
+#ball.wait .b:after{content:"";position:absolute;inset:0;background:inherit;mask-image:radial-gradient(circle closest-side,#000 44%,transparent 57%);animation:spin 1.65s linear infinite}
+@keyframes spin{to{transform:rotate(1turn)}}
+@keyframes hum{0%,100%{opacity:.56;transform:scale(1)}50%{opacity:.96;transform:scale(1.16)}}
+@keyframes ripple{0%{opacity:0;transform:scale(.97)}24%{opacity:.9}100%{opacity:0;transform:scale(1.38)}}
+@media(prefers-reduced-motion:reduce){#ball.wait .b:after{animation:none}#ball.ear .halo{opacity:.8}}
+
+.pop{position:absolute;z-index:3;left:22px;right:22px;max-height:248px;overflow-y:auto;padding:6px;border-radius:16px;background:#fff;box-shadow:0 0 0 .5px rgba(24,28,38,.18),0 18px 46px rgba(24,28,38,.2);animation:pop .3s var(--spring);transform-origin:50% 0;scrollbar-width:thin;scrollbar-color:#d5d7dc transparent}
+.pop button{display:flex;align-items:center;gap:12px;width:100%;min-height:46px;padding:0 14px;border-radius:11px;font-size:15px;transition:background .15s}
+.pop button:hover{background:var(--over)}
+.pop button:active{background:var(--down)}
+@keyframes pop{from{opacity:0;transform:scale(.96) translateY(-6px)}}
+.veil{position:absolute;inset:0;z-index:2}
+.turn svg{transition:transform .25s var(--out)}
+.turn.up svg{transform:rotate(180deg)}
+
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:none}
+.tile{height:138px;border-radius:18px;background:var(--soft);display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:12px;padding-bottom:16px;font-size:15px;transition:background .25s,color .25s,transform .14s}
+.tile:hover{background:var(--over)}
+.tile:active{transform:scale(.965)}
+.tile[aria-pressed=true]{background:var(--btn);color:#fff}
+.tile svg{overflow:visible}
+.tile .cap{animation:cap 2.8s ease-in-out infinite}
+.tile .wave rect{transform-box:fill-box;transform-origin:center;animation:wave 1.1s ease-in-out infinite alternate}
+.tile .held rect{animation:held 2.8s ease-in-out infinite}
+@keyframes cap{0%,18%,82%,100%{transform:none}28%,72%{transform:translateY(4px)}}
+@keyframes wave{from{transform:scaleY(.35)}}
+@keyframes held{0%,22%,78%,100%{transform:scaleY(.2);opacity:.4}34%,58%{transform:scaleY(1)}46%,68%{transform:scaleY(.55)}}
+.keys{display:flex;gap:6px}
+.keys kbd{font:inherit;font-size:13.5px;min-width:36px;height:33px;padding:0 11px;display:grid;place-items:center;border-radius:9px;background:#fff;box-shadow:0 0 0 1px rgba(36,33,30,.11),0 1.5px 0 rgba(36,33,30,.08);transition:transform .12s,box-shadow .12s}
+button.row:active kbd,.keys.new kbd{transform:translateY(1.5px);box-shadow:0 0 0 1px rgba(36,33,30,.11),0 0 0 rgba(36,33,30,.08)}
+.keys.new kbd{animation:key .4s var(--out)}
+@keyframes key{from{transform:translateY(2px);box-shadow:0 0 0 1px var(--ink),0 0 0 #d0d2d8}}
+.wait{color:var(--sub);animation:wait 1.3s ease-in-out infinite alternate}
+@keyframes wait{from{opacity:.45}}
+.dots{display:flex;gap:7px;justify-content:center;margin:18px 0 -8px;flex:none}
+.dots i{width:6px;height:6px;border-radius:3px;background:#d3d5da;transition:width .35s var(--out),background .35s}
+.dots i.on{width:18px;background:var(--ink)}
+
+.lines{flex:1;min-height:0;overflow-y:auto;margin-top:16px;border-top:1px solid var(--line);scrollbar-width:thin;scrollbar-color:#d5d7dc transparent}
+.line{display:flex;align-items:center;gap:10px;min-height:50px;border-bottom:1px solid var(--line)}
+.line input{flex:1;min-width:0;height:44px;padding:0;border:0;background:none;user-select:text;cursor:text;text-overflow:ellipsis}
+.line input:focus-visible{outline:none}
+.line .long{flex:1;min-width:0;height:44px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line:focus-within{border-color:var(--ink)}
+.line .ico{width:32px;height:32px;margin-left:-6px;border-radius:9px;opacity:0;flex:none;transition:color .15s,background .15s,transform .12s}
+.line .ico:hover{background:var(--over)}
+
+.line .whole:last-child{margin-right:36px}
+.line:hover .ico,.line:focus-within .ico,.line .ico:focus-visible,.line .ico.on{opacity:1}
+
+.sheet{flex:1;min-height:0;display:flex;margin-top:18px;padding:12px 6px 12px 16px;border-radius:14px;background:var(--soft)}
+.sheet:focus-within{box-shadow:0 0 0 1.5px var(--ink)}
+.sheet textarea{flex:1;min-width:0;padding:0 10px 0 0;border:0;background:none;resize:none;overflow-wrap:anywhere;user-select:text;cursor:text;scrollbar-width:thin;scrollbar-color:#c3c6cd transparent}
+.sheet textarea:focus{outline:none}
+.count{margin:12px 2px 0;font-size:13px;color:var(--sub);flex:none}
+.count.no{color:var(--bad)}
+.sheet~.count{min-height:21px;margin-bottom:12px}
+.line.fresh{animation:fresh .42s var(--spring)}
+@keyframes fresh{from{opacity:0;transform:translateY(10px)}}
+.ideas{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px;flex:none}
+.idea{height:36px;padding:0 14px;border-radius:18px;background:var(--soft);font-size:14px;transition:background .2s,transform .14s;animation:pop .3s var(--spring) backwards}
+.idea:hover{background:var(--over)}
+.idea:active{transform:scale(.94)}
+.line.gone{animation:gone .24s ease-in forwards}
+@keyframes gone{to{opacity:0;transform:translateX(24px)}}
+@media (prefers-reduced-motion:reduce){*,*::before{animation:none!important;transition:none!important}}
+@media (forced-colors:active){.thumb{border:2px solid Highlight}.go,.field,.sheet,.tile{border:1px solid ButtonText}.tile[aria-pressed=true]{border-color:Highlight}button.row:not(:disabled):hover::before,.who:hover>button:first-child:not(:disabled)::before,.names .at,.pop button:hover{outline:2px solid Highlight;outline-offset:-2px}}
+</style>
+</head>
+<body>
+<div id="ball" aria-hidden="true" style="opacity:0"><i class="halo"></i><i class="b"></i><i class="l"></i><i class="p"></i><i class="ring"></i></div>
+<main id="page"></main>
+<script>
+"use strict";
+const NAMES = { deepseek: "DeepSeek", api: "OpenAI", gpt: "GPT" };
+const WORDS = {
+  zh: {
+    plan: "ChatGPT 订阅", next: "继续", skip: "跳过", start: "开始", back: "返回", cancel: "取消",
+    connect: "连接", connecting: "正在连接…", connected: "已连接", getKey: "获取 API Key", paste: "粘贴", privacy: "隐私", browser: "在浏览器中继续", best: "推荐", usage: "管理用量", swap: "更换", cut: "断开连接", out: "退出登录",
+    work: "操作模型", hear: "听写模型", custom: "自定义", customApi: "自定义 API", unset: "未设置", noHear: "订阅不含听写", oneMore: "还差这一步", planOneMore: "ChatGPT 订阅已连接。\n订阅不含听写，还差这一步。", needKey: "ChatGPT 订阅不含听写，需要一个 API Key", shared: "和操作模型共用", typeOnly: "先不设置，用打字", tryType: "点小球打字",
+    signin: "登录", loginBad: "登录失败", again: "重试", other: "换个账号", team: "团队账号可能被管理员限制", url: "地址", modelName: "模型名", choose: "选择或搜索", listing: "正在获取…", noList: "没有取到模型列表，请手动填写", noModel: "选择模型", addService: "添加服务商", label: "名称", edit: "编辑", save: "保存",
+    dropSure: (name) => `删除 ${name}？`, dropped: (then) => "会停下正在做的事，" + then.map(([side, who]) => (who ? `${side}改用 ${who}` : `${side}变为未设置`)).join("，"), test: "测试", testing: "正在测试…", use: "使用",
+    speed: "响应速度", "more-plan": "快速更耗订阅额度", "more-api": "快速费用更高", "more-token": "快速消耗更多 token", "no-account": "订阅账户不支持快速模式", "no-project": "API 项目不支持快速模式", "no-now": "快速暂时不可用", normal: "普通", quick: "快速", precise: "精确点击", "about-precise": "点击经常不准时再开启。\n每次点击前会先放大确认位置，每次慢约 1 秒。", about: "说明", off: "关", on: "开", pointer: "鼠标移动速度", slow: "慢", fast: "快", language: "语言", prefs: "自定义指令", reset: "恢复默认", resetSure: "恢复默认设置？", restore: "恢复", restored: "已恢复", agent: "让 AI 帮你改", copied: "已复制",
+    mic: "麦克风", mics: "系统默认", nomic: "没有麦克风", quiet: "没有声音", way: "说话方式", key: "按住说话", open: "持续聆听", hot: "快捷键", press: "按下想用的键", badkey: "这个键不能用",
+    tryKey: (k) => ["按住 ", k, " 说话"], tryOpen: "说句话试试", add: "添加", drop: "删除", whole: "展开", done: "完成", left: (n) => `还能写 ${n} 字`, over: (n) => `超出 ${n} 字`, tooMuch: (n, most) => `共 ${n} 字，只用前 ${most} 字`, giveUp: "放弃这次修改？", giveUpYes: "放弃", clearPrefs: "清空自定义指令", clearLog: "清空使用记录", sureP: "清空自定义指令？", sureL: "清空使用记录？", clear: "清空",
+    ideas: [["干活更积极", "干活更积极"], ["少说话", "少说话"], ["多等我确认", "多等我确认，动手前先问我"], ["主要教我怎么做", "主要教我怎么做，不要替我操作"], ["默认用…浏览器", "默认用 … 浏览器"]],
+  },
+  en: {
+    plan: "ChatGPT plan", next: "Continue", skip: "Skip", start: "Start", back: "Back", cancel: "Cancel",
+    connect: "Connect", connecting: "Connecting…", connected: "Connected", getKey: "Get an API key", paste: "Paste", privacy: "Privacy", browser: "Continue in your browser", best: "Recommended", usage: "Manage usage", swap: "Change", cut: "Disconnect", out: "Sign out",
+    work: "Action model", hear: "Speech model", custom: "Custom", customApi: "Custom API", unset: "Not set", noHear: "Not part of the plan", oneMore: "One more step", planOneMore: "ChatGPT plan connected.\nIt doesn’t include speech: one more step.", needKey: "The ChatGPT plan doesn’t include speech. It needs an API key", shared: "Same key as the action model", typeOnly: "Not now, I’ll type", tryType: "Click the ball and type",
+    signin: "Sign in", loginBad: "Sign-in failed", again: "Try again", other: "Use another account", team: "Team accounts may be restricted by their admin", url: "Address", modelName: "Model", choose: "Choose or search", listing: "Loading…", noList: "No list of models here. Enter the name", noModel: "Choose a model", addService: "Add a provider", label: "Name", edit: "Edit", save: "Save",
+    dropSure: (name) => `Delete ${name}?`, dropped: (then) => "Stops what it is doing. " + then.map(([side, who]) => (who ? `${side} changes to ${who}` : `${side} will not be set`)).join(". "), test: "Test", testing: "Testing…", use: "Use it",
+    speed: "Response speed", "more-plan": "Fast uses more of your plan", "more-api": "Fast costs more", "more-token": "Fast uses more tokens", "no-account": "No fast mode on this plan", "no-project": "No fast mode in this project", "no-now": "Unavailable for now", normal: "Normal", quick: "Fast", precise: "Precise clicking", "about-precise": "Turn this on if clicks often miss.\nBefore every click the spot is enlarged and checked, which takes about 1 second more each time.", about: "More about this", off: "Off", on: "On", pointer: "Pointer speed", slow: "Slow", fast: "Fast", language: "Language", prefs: "Custom instructions", reset: "Restore defaults", resetSure: "Restore defaults?", restore: "Restore", restored: "Restored", agent: "Let your AI change it", copied: "Copied",
+    mic: "Microphone", mics: "System default", nomic: "No microphone", quiet: "No sound", way: "How to talk", key: "Hold to talk", open: "Just talk", hot: "Shortcut", press: "Press a key", badkey: "This key can’t be used",
+    tryKey: (k) => ["Hold ", k, " and talk"], tryOpen: "Just talk", add: "Add", drop: "Delete", whole: "Open", done: "Done", left: (n) => `${n} characters left`, over: (n) => `${n} characters too many`, tooMuch: (n, most) => `${n} characters, only the first ${most} are used`, giveUp: "Discard this change?", giveUpYes: "Discard", clearPrefs: "Clear custom instructions", clearLog: "Clear history", sureP: "Clear custom instructions?", sureL: "Clear history?", clear: "Clear",
+    ideas: [["Take more initiative", "Take more initiative"], ["Talk less", "Talk less"], ["Ask me first", "Ask me before you do anything"], ["Teach me", "Teach me how, do not do it for me"], ["Browser: …", "Use … as my browser"]],
+  },
+};
+const line = (d, color, w = 18, more = "") => `<svg aria-hidden="true" ${more} width="${w}" height="${w}" viewBox="0 0 18 18" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+const ICON = {
+  back: line("M11 3.5 5.5 9l5.5 5.5", "currentColor"),
+  more: line("M7 3.5 12.5 9 7 14.5", "#7a736a", 15),
+  on: line("M3.5 9.5 7.5 13.5 14.5 5", "#24211e", 18, 'class="tick" stroke-width="2"'),
+  drop: line("M5 5l8 8M13 5l-8 8", "currentColor", 16),
+  dots: line("M4 9h.01M9 9h.01M14 9h.01", "currentColor", 18, 'stroke-width="2.2"'),
+  about: '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><circle cx="8" cy="8" r="6.6"/><path d="M8 7.4v3.7" stroke-width="1.5"/><path d="M8 4.9h.01" stroke-width="1.9"/></svg>',
+  good: line("M3.5 9.5 7.5 13.5 14.5 5", "currentColor", 18, 'class="tick"'),
+  bad: line("M5 5l8 8M13 5l-8 8", "currentColor"),
+  down: line("M4 7l5 5 5-5", "#7a736a", 15),
+  work: '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M5 4.2 17.6 9.6 12 11.8 9.6 17.4Z"/></svg>',
+  hear: '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 22 22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M3 9.5v3M7 6.5v9M11 3.5v15M15 7v8M19 9.5v3"/></svg>',
+};
+const TILE = {
+  key: '<svg aria-hidden="true" width="64" height="46" viewBox="0 0 64 46" fill="none" stroke="currentColor" stroke-width="1.6"><g class="wave held" fill="currentColor" stroke="none"><rect x="21" y="2" width="3" height="12" rx="1.5"/><rect x="27" y="0" width="3" height="16" rx="1.5" style="animation-delay:.08s"/><rect x="33" y="2" width="3" height="12" rx="1.5" style="animation-delay:.16s"/><rect x="39" y="4" width="3" height="8" rx="1.5" style="animation-delay:.24s"/></g><path d="M16 32v7a5 5 0 0 0 5 5h22a5 5 0 0 0 5-5v-7" opacity=".45"/><rect class="cap" x="16" y="21" width="32" height="18" rx="5"/></svg>',
+  open: '<svg aria-hidden="true" width="64" height="46" viewBox="0 0 64 46" fill="currentColor"><g class="wave"><rect x="9" y="16" width="3" height="14" rx="1.5"/><rect x="16" y="9" width="3" height="28" rx="1.5" style="animation-delay:-.3s"/><rect x="23" y="13" width="3" height="20" rx="1.5" style="animation-delay:-.7s"/><rect x="30" y="3" width="3" height="40" rx="1.5" style="animation-delay:-.5s"/><rect x="37" y="11" width="3" height="24" rx="1.5" style="animation-delay:-.9s"/><rect x="44" y="7" width="3" height="32" rx="1.5" style="animation-delay:-.2s"/><rect x="51" y="15" width="3" height="16" rx="1.5" style="animation-delay:-.6s"/></g></svg>',
+};
+
+const host = window.chrome && window.chrome.webview;
+const tell = (what, more) => host && host.postMessage({ do: what, ...more });
+
+let state = null;
+let view = { page: "", from: "first", who: "deepseek", side: "work", tab: "gpt", id: "", up: "model", edit: false, form: {}, test: null, names: null, pick: false, setup: false, busy: false, wrong: "", sure: "", said: "", grab: false, grabbed: "", was: null, text: "", at: 0 };
+let heard = 0, fresh = "", hearing = false;
+const last = { work: "", hear: "" }; // the user's own service each side used while this window was open
+
+const w = (k) => WORDS[state.lang][k] ?? k;
+const name = (who) => NAMES[who] ?? w(who);
+
+
+const TABS = { work: ["gpt", "deepseek", "custom"], hear: ["api", "deepseek", "custom"] };
+const acc = (side, who) => (who !== "custom" ? state.acc[who] : state.services.find((x) => x.id === state.service[side]) || again(side));
+const again = (side) => { const all = state.services.filter((x) => x[side]); return all.find((x) => x.id === last[side]) || (all.length === 1 ? all[0] : undefined); };
+const owner = (side, tab) => (tab !== "gpt" ? (acc(side, tab) ? tab : "") : ["plan", "api"].includes(state.work) ? state.work : state.acc.plan ? "plan" : state.acc.api ? "api" : "");
+const tabOf = (side) => (side === "work" && ["plan", "api"].includes(state.work) ? "gpt" : state[side] || TABS[side].find((t) => owner(side, t)) || TABS[side][side === "hear" ? 1 : 0]);
+const big = (side) => { const u = state[side]; const a = u === "custom" ? acc(side, u) : null; return !u ? w("unset") : u === "custom" ? (a && (a.full?.[side] || (a[side] || "").split("/").pop())) || w("unset") : side === "work" && u !== "deepseek" ? "GPT" : NAMES[u]; };
+const small = (side) => { const u = state[side]; const a = u === "custom" ? acc(side, u) : null; return !u ? (side === "hear" && state.work === "plan" ? w("noHear") : "") : u === "plan" ? w("plan") : u === "custom" ? (a?.name || "") : "API Key"; };
+
+
+function el(tag, props, ...inside) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === "html") e.innerHTML = v; // only the drawings above
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, "");
+    else if (v !== false && v !== undefined && v !== null) e.setAttribute(k, v);
+  }
+  e.append(...inside.flat(2).filter((x) => x !== null && x !== undefined && x !== false));
+  return e;
+}
+const icon = (name) => el("span", { html: ICON[name], style: "display:grid" });
+const text = (words, onclick, more) => el("button", { class: "txt", onclick, ...more }, words);
+const go = (words, onclick, more) => el("button", { class: "go", onclick, ...more }, words);
+const kbd = (k) => k.split("+").map((x) => el("kbd", {}, x));
+
+function seg(row, look = "") {
+  const at = row.options.findIndex(([v]) => v === row.value); // -1: nothing is chosen yet
+  const press = (value) => {
+    if (value === row.value && !row.why) return;
+    if (row.press) return row.press(value);
+    row.value = value;
+    if (row.why) row.why = "";
+    draw();
+    choose(row.id, value, row.options.find(([v]) => v === value)[1]);
+  };
+  return el("div", { class: "seg " + look, role: "group", "aria-label": w(row.name), style: "--n:" + row.options.length },
+    el("span", { class: "thumb", "aria-hidden": "true", id: "thumb-" + row.id, style: `transform:translateX(${Math.max(0, at) * 100}%)` + (at < 0 ? ";opacity:0" : "") }),
+    row.options.map(([value, name]) => el("button", { "aria-pressed": String(value === row.value), id: `${row.id}-${value}`, onclick: () => press(value) }, name in NAMES ? NAMES[name] : w(name))));
+}
+
+const chosen = (id) => (fresh === id ? " new" : "");
+function account(side, who, title, line, connect, swap) {
+  const there = !!acc(side, who), on = state[side] === who;
+  return el("div", { class: "who" + chosen(who) }, el("button", { id: "a-" + who, "aria-pressed": String(on), disabled: on, onclick: () => (there ? choose(side, who, "", who) : connect()) }, el("span", {}, title), there && line && el("span", { class: "tiny" }, line)),
+    there ? text(w("swap"), swap, { id: "swap-" + who, "aria-label": w("swap") + " " + title }) : el("span", { class: "to" }, w(who === "plan" ? "signin" : "connect"), icon("more")), on && icon("on"));
+}
+const bars = () => el("span", { class: "bars", "aria-hidden": "true" }, Array.from({ length: 9 }, () => el("i")));
+
+function mics() {
+  const t = state.talk;
+  if (!t.mics.length) return !t.looking && el("p", { class: "bad", id: "nomic" }, w("nomic"));
+  return el("div", { class: "rows many", role: "group", "aria-label": w("mic") }, ["", ...t.mics].map((m, i) =>
+    el("button", { class: "row" + chosen("mic" + i), id: "mic-" + i, "aria-pressed": String(m === t.mic), onclick: () => { t.mic = m; choose("mic", m, "", "mic" + i); } }, el("span", { class: "fill" }, m || w("mics")), m === t.mic && [bars(), icon("on")])));
+}
+
+const tiles = () => el("div", { class: "two", role: "group", "aria-label": w("way") }, ["key", "open"].map((m) =>
+  el("button", { class: "tile", id: "way-" + m, "aria-pressed": String(state.talk.mode === m), onclick: () => { if (state.talk.mode === m) return; state.talk.mode = m; choose("mode", m); } }, el("span", { html: TILE[m] }), w(m))));
+
+const hotkey = () => el("button", { class: "row" + (state.talk.mode === "key" ? "" : " dim"), id: "hot", disabled: state.talk.mode !== "key", onclick: grab }, el("span", { class: "fill" }, w("hot")),
+  view.grab ? el("span", { class: "wait" }, view.wrong || w("press")) : el("span", { class: "keys" + chosen("hot") }, kbd(state.talk.name)));
+
+function micRow() {
+  const t = state.talk;
+  return el("button", { class: "row", id: "mic", "aria-expanded": String(view.pick), onclick: () => move({ pick: !view.pick }) }, el("span", {}, w("mic")), el("span", { id: "quiet", style: "font-size:14px;color:var(--bad)" }),
+    el("span", { class: "note" }, t.mics.length ? t.mic || w("mics") : t.looking ? "" : w("nomic")), el("span", { class: "turn" + (view.pick ? " up" : ""), html: ICON.down, style: "display:grid" }));
+}
+function micList() {
+  const t = state.talk, pick = (m, i) => { t.mic = m; choose("mic", m, "", "mic" + i); };
+  return view.pick && t.mics.length > 0 && [el("div", { class: "veil", onclick: () => move({ pick: false }) }),
+    el("div", { class: "pop", id: "pop", role: "group", "aria-label": w("mic") }, ["", ...t.mics].map((m, i) => el("button", { class: chosen("mic" + i).trim(), id: "mic-" + i, "aria-pressed": String(m === t.mic), onclick: () => pick(m, i) }, el("span", { class: "fill", style: "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" }, m || w("mics")), m === t.mic && [bars(), icon("on")])))];
+}
+const choice = (r, tiny) => el("div", { class: "row" + (r.why ? " less " + r.why : "") }, el("span", { class: "fill", style: "flex:1" }, w(r.name), r.why ? el("span", { class: "tiny", role: "status" }, w("no-" + r.why)) : tiny && el("span", { class: "tiny" }, tiny)), seg(r));
+const place = (tip) => tip.classList.toggle("up", tip.closest(".row").getBoundingClientRect().bottom + tip.offsetHeight + 8 > innerHeight);
+const explained = (r) => {
+  const tip = el("span", { class: "tip", role: "tooltip", id: "tip-" + r.id }, w("about-" + r.name));
+  return el("div", { class: "row" }, el("span", { class: "fill what" }, w(r.name), el("button", { class: "about", id: "about-" + r.id, "aria-label": w("about"), "aria-describedby": "tip-" + r.id, onpointerenter: () => place(tip), onfocus: () => place(tip) }, icon("about")), tip), seg(r));
+};
+const ways = () => ({ id: "mode", name: "way", value: state.talk.mode, options: [["key", "key"], ["open", "open"]] });
+
+const next = (words, page, more) => go(words, () => (page ? move({ page }) : finish()), { id: "next", ...more });
+const dots = (n) => el("div", { class: "dots", "aria-hidden": "true" }, [0, 1, 2, 3, 4].map((i) => el("i", { class: i === n && "on" })));
+const space = (h) => el("div", { style: `height:${h}px;flex:none` });
+
+
+const privacy = () => text(w("privacy"), () => tell("open", { what: "privacy" }), { style: "margin-top:auto;align-self:center" });
+
+function keyForm(who, note) {
+  const field = el("input", { id: "key", type: "password", "aria-label": "API Key", placeholder: "API Key", autocomplete: "off", spellcheck: "false", value: view.key || "", disabled: view.busy });
+  const ready = () => field.value.trim() !== "" && !view.busy && !view.wrong;
+  const send = () => {
+    if (!ready()) return;
+    view.key = field.value.trim();
+    tell("connect", { who, key: view.key, side: view.side });
+    move({ busy: true });
+  };
+  const button = go(w(view.busy ? "connecting" : "connect"), send, { id: "connect" });
+  button.disabled = !ready();
+  field.addEventListener("input", () => {
+    view.key = field.value;
+    if (view.wrong) {
+      view.wrong = "";
+      document.getElementById("wrong")?.replaceWith(where());
+    }
+    button.disabled = !ready();
+  });
+  field.addEventListener("keydown", (e) => e.key === "Enter" && send());
+  const where = () => text(w("getKey"), () => tell("open", { what: "key-" + who }), { style: "margin-top:2px;align-self:flex-start" });
+  return [
+    note && el("p", { class: "note1" }, note),
+    el("div", { class: "field", style: note ? "margin-top:14px" : "" }, field, el("button", { class: "txt", onclick: () => tell("paste"), disabled: view.busy }, w("paste"))),
+    view.wrong ? el("p", { class: "bad", id: "wrong", role: "alert" }, view.wrong) : where(),
+    privacy(),
+    el("div", { style: "margin-top:6px" }, button),
+  ];
+}
+
+const at = (url) => { try { return new URL(url.trim()).origin; } catch { return ""; } };
+const bare = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+function fitting(all, typed) {
+  const whole = bare(typed), parts = typed.split(/[^\p{L}\p{N}]+/u).map(bare).filter(Boolean);
+  if (!whole) return all;
+  const how = (name) => (bare(name.split("/").pop()).startsWith(whole) || bare(name).startsWith(whole) ? 0 : bare(name).includes(whole) ? 1 : parts.every((p) => bare(name).includes(p)) ? 2 : 3);
+  const each = all.map((x) => [Math.min(...x.filter(Boolean).map(how)), x]);
+  return [0, 1, 2].flatMap((k) => each.filter(([h]) => h === k).map(([, x]) => x));
+}
+const KNOWN = [["openrouter.ai", "OpenRouter"], ["siliconflow.cn", "硅基流动", "SiliconFlow"], ["siliconflow.com", "硅基流动", "SiliconFlow"], ["aliyuncs.com", "阿里云百炼", "Alibaba Cloud"], ["volces.com", "火山方舟", "Volcengine"], ["moonshot.cn", "Kimi"], ["moonshot.ai", "Kimi"], ["bigmodel.cn", "智谱", "Zhipu"], ["googleapis.com", "Gemini"], ["anthropic.com", "Claude"], ["openai.com", "OpenAI"], ["deepseek.com", "DeepSeek"], ["groq.com", "Groq"], ["x.ai", "xAI"], ["mistral.ai", "Mistral"], ["together.xyz", "Together"], ["localhost:11434", "Ollama"], ["localhost:1234", "LM Studio"]];
+function called(url, id) {
+  let host = "";
+  try { host = new URL(url.trim()).host.replace(/^(127\.0\.0\.1|\[::1\])(?=:|$)/, "localhost"); } catch { return ""; }
+  const k = KNOWN.find(([h]) => host === h || host.endsWith("." + h)), name = (k && (state.lang === "en" && k[2] || k[1])) || host.replace(/^(api|www)\./, "");
+  const is = (n) => state.services.some((x) => x.id !== id && x.name === n);
+  let n = 1;
+  while (is(n > 1 ? `${name} ${n}` : name)) n++;
+  return n > 1 ? `${name} ${n}` : name;
+}
+let asked = 0, offer = null; // offer: shows what is known about the models by now
+function service() {
+  const { side } = view, own = view.page === "service", f = view.form, t = view.test, run = t === "run", full = () => ["url", "model"].every((k) => (f[k] || "").trim());
+  const old = own && state.services.find((x) => x.id === view.id), kept = () => (old?.key && at(f.url || "") === at(old.url) ? "···· " + old.tail : "");
+  const name = () => (f.name || "").trim() || called(f.url || "", old?.id);
+  const renamed = () => old && !view.test && (f.url || "").trim() === old.url && !(f.key || "").trim() && (f.model || "").trim() === old[side] && name() !== old.name;
+  const act = () => {
+    if (view.test === "run") return;
+    f.model = meant(f.model || "");
+    if (renamed()) {
+      old.name = name();
+      tell("rename", { id: old.id, name: old.name });
+      return move({ page: view.up });
+    }
+    if (!full()) return;
+    const what = { side, id: old?.id || "", name: name(), url: f.url.trim(), key: (f.key || "").trim(), model: f.model.trim(), full: now()?.find(([id]) => id === f.model.trim())?.[1] };
+    if (view.test?.ok) return tell("use", what);
+    tell("test", what);
+    move({ test: "run" });
+  };
+  const button = go("", act, { id: "try" });
+  const press = () => {
+    button.textContent = w(run ? "testing" : view.test?.ok ? "use" : renamed() ? "save" : "test");
+    button.disabled = run || !(full() || renamed());
+  };
+  press();
+  const input = {};
+  const typed = (k) => {
+    f[k] = k === "model" ? meant(input[k].value) : input[k].value;
+    if (view.test && k !== "name") {
+      view.test = null;
+      document.getElementById("got")?.remove();
+      document.querySelectorAll(".field.off").forEach((e) => e.classList.remove("off"));
+    }
+    if (k === "url") input.key.placeholder = kept();
+    if (k === "url" && own) input.name.placeholder = called(f.url, old?.id);
+    press();
+    known();
+  };
+  const line = (k, label, more, ...inside) => {
+    input[k] = el("input", { id: "c-" + k, autocomplete: "off", spellcheck: "false", value: k === "model" ? shown(f[k] || "") : f[k] || "", disabled: run, ...more });
+    input[k].addEventListener("input", () => typed(k));
+    if (k !== "model") {
+      input[k].addEventListener("keydown", (e) => e.key === "Enter" && !e.isComposing && act());
+      input[k].addEventListener("blur", () => left(k));
+      input[k].addEventListener("paste", () => setTimeout(ask));
+    }
+    return el("div", { class: "field" + (t?.bad === k ? " off" : "") }, el("label", { for: "c-" + k }, label), input[k], inside);
+  };
+
+  const of = () => JSON.stringify([side, old?.id, (f.url || "").trim(), (f.key || "").trim()]), now = () => (view.names?.of === of() ? view.names.all : undefined);
+  const ask = (named) => {
+    if (view.test === "run" || !/^(https?|wss?):\/\/[^/]/i.test((f.url || "").trim()) || !(named || (f.key || "").trim() || kept())) return;
+    const all = now();
+    if (all === undefined || (named && all?.length === 0)) {
+      view.names = { of: of(), n: ++asked, all: null };
+      tell("models", { n: asked, side, id: old?.id || "", url: f.url.trim(), key: (f.key || "").trim() });
+    }
+    known();
+  };
+  const fulls = () => [...(now() || []), ...(old && (f.url || "").trim() === old.url ? [[old[side], old.full[side]]] : [])].filter(([, full]) => full);
+  const shown = (id) => fulls().find(([x]) => x === id)?.[1] || id;
+  const meant = (text) => (now()?.some(([id]) => id === text.trim()) ? text : fulls().find(([, full]) => bare(full) === bare(text))?.[0] || text);
+  const typing = () => ["c-url", "c-key"].includes(document.activeElement?.id);
+  const left = (k) => setTimeout(() => !typing() && input[k].isConnected && ask());
+
+  const list = el("div", { class: "pop names", id: "names", role: "listbox", "aria-label": w("modelName"), hidden: true });
+  const turn = el("span", { class: "turn", html: ICON.down, style: "display:none" }), none = el("p", { class: "none", id: "none", role: "status", hidden: true }, w("noList"));
+  let search = false, fit = [], mark = -1; // search: something was typed since it was opened; mark: the one the arrow keys are at
+  const known = () => {
+    const all = now(), m = input.model;
+    m.placeholder = all === null ? w("listing") : all?.length ? w("choose") : "";
+    turn.style.display = all?.length && !run ? "grid" : "none";
+    none.hidden = !(all?.length === 0) || !!view.test;
+    if (!list.hidden) show();
+  };
+  const row = ([id, full], i) => {
+    const cut = id.lastIndexOf("/") + 1;
+    return el("div", { role: "option", id: "n-" + i, "aria-selected": String(id === f.model), onclick: () => take(fit[i]) }, el("span", { class: "is" }, full ? [full, el("span", { class: "tiny" }, id)] : [cut > 0 && el("span", { class: "of" }, id.slice(0, cut)), id.slice(cut)]), id === f.model && icon("on"));
+  };
+  const upTo = (n) => { for (let i = list.childElementCount; i < Math.min(n, fit.length); i++) list.append(row(fit[i], i)); };
+  const point = (i, block = "nearest") => {
+    list.children[mark]?.classList.remove("at");
+    mark = i;
+    upTo(i + 40);
+    list.children[i]?.classList.add("at");
+    if (block) list.children[i]?.scrollIntoView({ block });
+    i < 0 ? input.model.removeAttribute("aria-activedescendant") : input.model.setAttribute("aria-activedescendant", "n-" + i);
+  };
+  const show = () => {
+    fit = fitting(now() || [], search ? input.model.value : "");
+    if (run || !fit.length || (search && fit.length === 1 && fit[0][0] === f.model)) return hide();
+    list.replaceChildren();
+    list.hidden = false;
+    list.style.maxHeight = button.getBoundingClientRect().top - input.model.parentElement.getBoundingClientRect().bottom - 16 + "px"; // the button stays in sight
+    list.scrollTop = 0;
+    upTo(40);
+    point(-1);
+    const on = fit.findIndex(([id]) => id === f.model);
+    if (!search && on >= 0) point(on, "center");
+    turn.classList.add("up");
+    input.model.setAttribute("aria-expanded", "true");
+  };
+  const hide = () => { list.hidden = true; mark = -1; turn.classList.remove("up"); input.model.setAttribute("aria-expanded", "false"); input.model.removeAttribute("aria-activedescendant"); };
+  const take = ([id, full]) => { hide(); input.model.value = full || id; typed("model"); };
+  list.addEventListener("mousedown", (e) => e.preventDefault()); // the line keeps the focus
+  list.addEventListener("click", (e) => e.stopPropagation()); // and a press on the line itself opens the list
+  list.addEventListener("mousemove", (e) => { const i = [...list.children].indexOf(e.target.closest("[role=option]")); if (i >= 0 && i !== mark) point(i, ""); });
+  list.addEventListener("mouseleave", () => list.hidden || point(-1));
+  list.addEventListener("scroll", () => list.scrollTop + list.clientHeight > list.scrollHeight - 400 && upTo(list.childElementCount + 40));
+  offer = () => {
+    known();
+    const all = now();
+    if (document.activeElement !== input.model) input.model.value = shown(f.model = meant(f.model || ""));
+    if (all?.length === 1 && !(f.model || "").trim() && !run) return take(all[0]);
+    if (all?.length && document.activeElement === input.model) { search = !!(f.model || "").trim(); show(); }
+  };
+
+  const model = line("model", w("modelName"), { role: "combobox", "aria-expanded": "false", "aria-controls": "names", "aria-autocomplete": "list" }, turn, list), m = input.model;
+  let first = false; // the press that brings one here takes the whole name, so that typing begins a new one
+  model.addEventListener("mousedown", (e) => { first = document.activeElement !== m; if (e.target !== m && !list.contains(e.target)) e.preventDefault(); });
+  model.addEventListener("click", (e) => {
+    if (run || e.target.tagName === "LABEL") return; // from the label the press goes on to the line
+    if (e.target !== m && !list.hidden) return hide();
+    m.focus();
+    if (first && now()?.length) m.select();
+    search = false;
+    show();
+  });
+  m.addEventListener("focus", (e) => {
+    ask(true);
+    if (e.relatedTarget) { search = false; show(); } // with the Tab key; not when the window comes back or the page is drawn anew
+  });
+  m.addEventListener("blur", hide);
+  m.addEventListener("input", () => { search = true; show(); });
+  m.addEventListener("resize", () => state && positionBall(true));
+addEventListener("keydown", (e) => {
+    if (e.isComposing) return;
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key], open = !list.hidden;
+    if (step) {
+      e.preventDefault();
+      if (!open) { search = false; return show(); }
+      point(mark < 0 ? (step > 0 ? 0 : fit.length - 1) : (mark + step + fit.length) % fit.length);
+    } else if (e.key === "Escape" && open) {
+      e.stopPropagation();
+      hide();
+    } else if (e.key === "Enter") {
+      if (open && mark >= 0) return take(fit[mark]);
+      hide();
+      act();
+    }
+  });
+  setTimeout(() => m.isConnected && !typing() && ask());
+  const form = el("div", { class: "form" }, line("url", w("url"), { placeholder: "https://" }), line("key", "API Key", { type: "password", placeholder: kept() }), model, own && line("name", w("label"), { placeholder: called(f.url || "", old?.id), maxlength: 40 }));
+  known();
+  return [
+    form,
+    none,
+    t && !run && el("p", { class: "got" + (t.ok ? "" : " no"), id: "got", role: "status" }, icon(t.ok ? "good" : "bad"), el("span", {}, t.text)),
+    ...(view.sure === "drop" && old ? [
+      el("p", { class: "line1", role: "alert", style: "margin-top:auto" }, gone(old)),
+      el("div", { class: "pair" }, go(w("cancel"), () => move({ sure: "" }), { class: "go plain", id: "no" }), go(w("drop"), () => tell("drop", { id: old.id }), { class: "go plain sure", id: "yes" })),
+    ] : [
+      run ? text(w("cancel"), () => move({ test: null }), { id: "stop", style: "margin-top:auto;align-self:center" }) : old ? text(w("drop"), () => move({ sure: "drop", test: null }), { id: "drop", style: "margin-top:auto;align-self:center" }) : privacy(),
+      el("div", { style: "margin-top:6px" }, button),
+    ]),
+  ];
+}
+
+function gone(x) {
+  const then = ["work", "hear"].filter((side) => x.after[side]).map((side) => {
+    const next = x.after[side];
+    return [w(side), !next.who ? "" : next.who === "custom" ? state.services.find((s) => s.id === next.id)?.name : next.who === "plan" ? w("plan") : name(next.who)];
+  });
+  return then.length ? w("dropped")(then) : w("dropSure")(x.name);
+}
+const change = (x) => move({ page: "service", id: x.id, up: view.page, form: { url: x.url, key: "", model: x[view.side], name: x.name } });
+function pick(side, x) {
+  state.service[side] = last[side] = x.id;
+  state[side] = "custom";
+  fresh = x.id;
+  draw();
+  fresh = "";
+  tell("pick", { side, id: x.id });
+}
+const more = (tab) => w("more-" + (tab !== "gpt" ? "token" : owner("work", tab) || "api"));
+const speed = (tab) => state.rows.filter((r) => r.id === (tab === "gpt" ? "speed" : "speed-" + tab)).map((r) => choice(r, more(tab)));
+const precise = (tab) => state.rows.filter((r) => r.id === "precise-" + tab).map(explained);
+const services = () => el("div", { class: "rows many", style: "margin-top:14px;background:none" }, state.services.map((x) => {
+  const { side } = view, on = state.service[side] === x.id;
+  return el("div", { class: "who" + chosen(x.id) }, el("button", { id: "s-" + x.id, "aria-pressed": String(on), disabled: on, onclick: () => (x[side] ? pick(side, x) : change(x)) }, el("span", {}, x.name), el("span", { class: "tiny" }, x.full[side] || x[side] || w("noModel"))),
+    text(w("edit"), () => change(x), { id: "edit-" + x.id, "aria-label": w("edit") + " " + x.name }), on ? icon("on") : el("span", { style: "width:18px" }));
+}), el("button", { class: "row", id: "add", onclick: () => move({ page: "service", id: "", up: view.page, form: {} }) }, el("span", { class: "fill" }, w("add")), icon("more")));
+
+
+const any = () => !!state.work;
+const open = (side, more) => move({ page: "model", side, tab: tabOf(side), from: "home", ...more });
+const login = (fresh, from) => {
+  tell("login", { fresh });
+  move({ page: "login", from: from || view.from, busy: true, wrong: "", switching: fresh });
+};
+const link = (side, who, from) => (who === "plan" ? login(false, from) : move({ page: who === "custom" ? "custom" : "key", side, who, from }));
+const langs = () => ({ id: "lang", name: "language", value: state.lang, options: [["zh", "中文"], ["en", "English"]] });
+
+const BALL = { hello: [264, 226], first: [128, 112], hearing: [128, 112], login: [172, 200], mic: [172, 142], talk: [104, 100], ready: [264, 226], home: [108, 78] };
+
+const PAGES = {
+  hello: () => [
+    space(330),
+    el("h1", { class: "center" }, "Sona"   ),
+    el("div", { style: "display:grid;place-items:center;margin-top:26px" }, seg(langs())),
+    el("div", { class: "end" }, next(w("next"), !any() ? "first" : state.hear ? "mic" : "hearing")),
+  ],
+
+  first: () => [
+    space(136),
+    el("h1", { class: "center" }, w("work")),
+    el("div", { class: "cards", style: "margin-top:24px" }, ["api", "deepseek"].map((who) => el("button", { class: "card", id: "f-" + who, onclick: () => link("work", who, "first") }, el("span", { class: "top" }, w("best"), icon("more")), el("b", {}, NAMES[who]), el("small", {}, "API")))),
+    el("div", { class: "rows", style: "margin-top:14px;border-top-color:transparent" }, ["plan", "custom"].map((who) => el("button", { class: "row", id: "f-" + who, onclick: () => link("work", who, "first") }, el("span", { class: "fill" }, w(who === "plan" ? "plan" : "customApi")), icon("more")))),
+    el("div", { class: "end" }, text(w("privacy"), () => tell("open", { what: "privacy" }), { style: "display:block;margin:0 auto -6px" }), dots(0)),
+  ],
+
+  hearing: () => [
+    space(136),
+    el("h1", { class: "center" }, w("hear")),
+    el("p", { class: "line1", role: "status" }, w(state.work === "plan" ? "planOneMore" : "oneMore")),
+    el("div", { class: "rows", style: "margin-top:22px" }, TABS.hear.map((who) => el("button", { class: "row", id: "h-" + who, onclick: () => link("hear", who, "hearing") }, el("span", { class: "fill" }, who === "custom" ? w("customApi") : NAMES[who] + " API"), icon("more")))),
+    el("div", { class: "end" }, text(w("typeOnly"), () => move({ page: view.setup ? "ready" : "home" }), { id: "type-only", style: "display:block;margin:0 auto -6px" }), view.setup && dots(1)),
+  ],
+  mic: () => [
+    space(196),
+    el("h1", { class: "center" }, w("mic")),
+    el("div", { class: "said", id: "quiet" }),
+    mics(),
+    el("div", { class: "end" }, space(14), next(w("next"), "talk"), dots(2)),
+  ],
+
+  talk: () => [
+    space(120),
+    el("h1", { class: "center", style: "margin-bottom:22px" }, w("way")),
+    tiles(),
+    el("div", { class: "rows", style: "margin-top:14px;border-top-color:transparent" }, hotkey()),
+    el("div", { class: "end" }, next(w("next"), "ready"), dots(3)),
+  ],
+
+  ready: () => [
+    space(330),
+    el("h1", { class: "center", style: "display:flex;justify-content:center;align-items:center;gap:10px;font-size:24px" }, !state.hear ? w("tryType") : state.talk.mode === "key" ? w("tryKey")(el("span", { class: "keys" }, kbd(state.talk.name))) : w("tryOpen")),
+    el("div", { class: "end" }, next(w("start")), dots(4)),
+  ],
+
+  home: () => {
+    const deaf = !state.hear, speaks = (row) => { if (deaf) { row.classList.add("dim"); row.inert = true; } return row; };
+    const z = state.zoom || view.zoom || 82;
+    view.zoom = z;
+    const out = el("output", { id: "zoom-out" }, z + "%");
+    const pctW = (v) => Math.max(10, ((v - 60) / 60) * 100).toFixed(1) + "%";
+    const fill = el("i", { class: "size-fill", style: "width:" + pctW(z) });
+    const slider = el("input", {
+      type: "range", id: "zoom-range", min: 60, max: 120, step: 2, value: z,
+      "aria-label": state.lang === "zh" ? "悬浮窗大小" : "Floating window size",
+      title: state.lang === "zh" ? "实时调整上方悬浮窗大小" : "Resize top floating window live",
+      oninput: (e) => {
+        const v = +e.target.value;
+        state.zoom = view.zoom = v;
+        out.textContent = v + "%";
+        fill.style.width = pctW(v);
+        positionBall(true);
+        tell("zoom", { value: v, save: false });
+      },
+      onchange: (e) => {
+        const v = +e.target.value;
+        state.zoom = view.zoom = v;
+        out.textContent = v + "%";
+        fill.style.width = pctW(v);
+        tell("zoom", { value: v, save: true });
+      },
+    });
+    const track = el("span", { class: "size-track" }, fill, slider);
+    return [
+      el("div", { class: "hero-c" },
+        el("div", { class: "hero-left" },
+          el("div", { class: "hero-slot", id: "hero-slot" }),
+          el("label", { class: "hero-size", title: state.lang === "zh" ? "实时调整上方悬浮窗大小" : "Resize top floating window live" }, track, out)),
+        el("div", { class: "hero-models" }, ["work", "hear"].map((side) =>
+          el("button", { class: "mcard" + (state[side] ? "" : " miss"), id: side, onclick: () => open(side) },
+            el("span", { class: "mtop" }, w(side), icon("more")),
+            el("b", {}, big(side)),
+            el("small", {}, small(side) || "\u00a0"))))),
+      el("div", { class: "said", role: "status" }, view.said && el("span", {}, view.said)),
+      el("div", { class: "rows close" },
+        speaks(choice(ways())), speaks(hotkey()), speaks(micRow()), state.rows.filter((r) => r.id === "pointer").map((r) => choice(r)),
+        state.prefs && el("button", { class: "row", id: "prefs", onclick: () => move({ page: "prefs" }) }, el("span", {}, w("prefs")), el("span", { class: "note" }, state.prefs.lines.length || ""), icon("more")),
+        el("div", { class: "row" }, el("span", { class: "fill", style: "flex:1" }, w("language")), seg(langs()))),
+      el("div", { class: "foot" }, sure("reset", "resetSure", "restore", () => { tell("reset"); say(w("restored")); }) || [text(w("reset"), () => move({ sure: "reset" }), { id: "reset" }), el("span", { style: "flex:1" }), text(w("agent"), () => { tell("agent"); say(w("copied")); }, { id: "agent" })]),
+      micList(),
+    ];
+  },
+  prefs: () => {
+    const p = state.prefs, add = () => document.getElementById("add");
+    const open = (was, text) => move({ page: "pref", was, text });
+    const put = (was, text) => (fits(was, text) ? (keep(was, text), draw()) : open(was, text));
+    const paste = (was) => (ev) => {
+      const e = ev.target, text = clean(ev.clipboardData.getData("text")), all = e.value.slice(0, e.selectionStart) + text + e.value.slice(e.selectionEnd);
+      if (!text.includes("\n") && fits(was, clean(all))) return;
+      ev.preventDefault();
+      open(was, all);
+    };
+    const stay = (ev) => ev.preventDefault();
+    const whole = (was, on) => el("button", { class: "ico whole" + (on ? " on" : ""), "aria-label": w("whole"), onmousedown: stay, onclick: (ev) => open(was(), ev.currentTarget.parentElement.querySelector("input")?.value ?? was()) }, icon("dots"));
+    const row = (l, i) => {
+      const long = wide(l), more = l.includes("\n");
+      const change = (ev) => {
+        const was = l;
+        l = clean(ev.target.value);
+        if (view.page === "prefs") put(was, l);
+      };
+      const e = el("div", { class: "line" + (fresh === "l-" + i ? " fresh" : "") },
+        long ? el("button", { class: "long", id: "l-" + i, onclick: () => open(l, l) }, l.split("\n")[0] + (more ? "…" : ""))
+          : el("input", { value: l, id: "l-" + i, "aria-label": w("prefs"), spellcheck: "false", onpaste: (ev) => paste(l)(ev), onchange: change, onkeydown: (ev) => { if (ev.key !== "Enter" || ev.isComposing) return; ev.preventDefault(); ev.target.blur(); } }),
+        whole(() => l, long),
+        el("button", { class: "ico drop", "aria-label": w("drop"), onmousedown: stay, onclick: () => {
+          if (e.classList.contains("gone")) return;
+          keep(l, "");
+          e.classList.add("gone");
+          setTimeout(() => {
+            if (!e.isConnected) return;
+            e.remove();
+            if (!document.querySelector(".line.gone")) draw();
+          }, 220);
+        } }, icon("drop")));
+      return e;
+    };
+    const down = () => { document.querySelector(".lines").scrollTop = 1e6; };
+    const another = (text) => {
+      fresh = "l-" + state.prefs.lines.length;
+      put(null, text);
+      fresh = "";
+      if (view.page === "prefs") down();
+    };
+    const enter = (ev) => {
+      const text = clean(ev.target.value);
+      if (ev.key !== "Enter" || ev.isComposing || !text || w("ideas").some(([, t]) => t === text && t.includes("…"))) return;
+      ev.preventDefault();
+      another(text);
+      add()?.focus();
+    };
+    const idea = ([name, text]) => el("button", { class: "idea", onclick: () => {
+      const at = text.indexOf("…");
+      if (at < 0) return another(text);
+      add().value = text;
+      add().focus();
+      add().setSelectionRange(at, at + 1);
+      down();
+    } }, name);
+    const n = left(null, ""), much = size(p.lines);
+    const ideas = w("ideas").filter(([, text]) => !p.lines.some((l) => { const [a, b] = text.split("…"); return b === undefined ? l === text : l.startsWith(a) && l.endsWith(b); }) && text.length < n);
+    return [
+      el("h1", {}, w("prefs")),
+      el("div", { class: "lines" }, p.lines.map(row), n > 0 && el("div", { class: "line" }, el("input", { id: "add", placeholder: w("add"), "aria-label": w("add"), spellcheck: "false", onpaste: paste(null), onkeydown: enter }), whole(() => null, true))),
+      n < NEAR && el("p", { class: "count" + (much > p.most ? " no" : "") }, much > p.most ? w("tooMuch")(much, p.most) : w("left")(Math.max(0, n))),
+      ideas.length > 0 && el("div", { class: "ideas" }, ideas.map(idea)),
+      el("div", { class: "foot", style: "margin-top:14px" }, sure("clear-prefs", "sureP", "clear", () => { state.prefs.lines = []; tell("prefs", { now: [] }); }) || sure("clear-log", "sureL", "clear", () => { p.log = false; tell("forget"); }) || [p.lines.length > 0 && text(w("clearPrefs"), () => move({ sure: "clear-prefs" }), { id: "clear-prefs" }), el("span", { style: "flex:1" }), p.log && text(w("clearLog"), () => move({ sure: "clear-log" }), { id: "clear-log" })]),
+    ];
+  },
+  pref: () => {
+    const box = el("textarea", { id: "long", "aria-label": w("prefs"), spellcheck: "false", oninput: () => { view.text = box.value; count(); }, onchange: () => {
+      const text = clean(view.text);
+      if (view.page !== "pref" || !text || !fits(view.was, text)) return;
+      keep(view.was, text);
+      view.was = text;
+    } });
+    box.value = view.text;
+    const note = el("p", { class: "count" }), done = go(w("done"), () => move({ page: "prefs" }), { id: "done" });
+    const count = () => {
+      const text = clean(view.text), n = left(view.was, text);
+      note.textContent = n < 0 ? w("over")(-n) : n < NEAR ? w("left")(n) : "";
+      note.classList.toggle("no", n < 0);
+      done.disabled = !fits(view.was, text);
+    };
+    count();
+    const no = sure("give-up", "giveUp", "giveUpYes", () => { view.text = view.was ?? ""; move({ page: "prefs" }); });
+    return [el("h1", {}, w("prefs")), el("div", { class: "sheet" }, box), note, no ? el("div", { class: "foot", style: "margin:0;min-height:52px;flex:none" }, no) : done];
+  },
+
+  model: () => {
+    const { side, tab } = view, who = owner(side, tab), typing = tab !== "gpt" && tab !== "custom" && (!who || view.edit);
+    const change = () => move({ edit: true, key: "" });
+    return [
+      el("h1", {}, w(side)),
+      seg({ id: "tab", name: side, value: tab, options: TABS[side].map((x) => [x, x]), press: (tab) => {
+        const who = owner(side, tab);
+        move({ tab, edit: false, key: "", wrong: "", test: null });
+        if (who && who !== state[side]) who === "custom" ? pick(side, acc(side, who)) : choose(side, who, "", who);
+      } }, "wide"),
+      tab === "gpt" && el("div", { class: "rows", style: "margin-top:14px;border-top-color:transparent" },
+        account("work", "api", "API Key", state.acc.api && "···· " + state.acc.api.tail, () => link("work", "api", "model"), () => link("work", "api", "model")),
+        account("work", "plan", w("plan"), state.acc.plan?.mail, () => login(false, "model"), () => login(true, "model")),
+        speed(tab)),
+      tab === "custom" && (state.services.length ? services() : service()),
+      tab === "custom" && state.services.length > 0 && side === "work" && el("div", { class: "rows", style: "margin-top:-1px;position:relative" }, speed(tab), precise(tab)),
+      typing && keyForm(tab, side === "hear" && state.work === "plan" && !state.hear && w("needKey")),
+      ["api", "deepseek"].includes(tab) && !typing && el("div", { class: "rows", style: "margin-top:14px;border-top-color:transparent" },
+        account(side, tab, "API Key", "···· " + acc(side, tab).tail + (side === "hear" && state.work === tab ? "  ·  " + w("shared") : ""), change, change), side === "work" && [speed(tab), precise(tab)]),
+      who && who !== "custom" && !typing && el("div", { class: "low" }, who === "plan" ? text(w("usage"), () => tell("open", { what: "usage" })) : el("span"), text(w(who === "plan" ? "out" : "cut"), () => tell("cut", { who, side }), { id: "cut" })),
+    ];
+  },
+
+  key: () => [el("h1", {}, NAMES[view.who] + " API"), keyForm(view.who)],
+
+  custom: () => [el("h1", {}, w("customApi")), state.services.length ? services() : service()],
+
+  service: () => [el("h1", { style: "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:none" }, state.services.find((x) => x.id === view.id)?.name || w("addService")), service()],
+
+  login: () => {
+    const other = view.wrong && view.cure === "other";
+    return [
+      space(236),
+      el("h1", { class: "center" }, w(view.wrong ? "loginBad" : "plan")),
+      el("p", { class: "why", role: view.wrong ? "alert" : "status", style: "text-align:center;margin:10px auto 0" }, view.wrong || w("browser")),
+      el("div", { class: "end" },
+        el("div", { class: "fine" }, !view.wrong && el("span", {}, w("team")), !other && text(w("other"), () => login(true), { id: "other" }), other && text(w("again"), () => login(false), { id: "again" })),
+        view.wrong ? go(w(other ? "other" : "again"), () => login(other || view.switching), { id: "next" }) : go(w("cancel"), () => move({ page: view.from }), { class: "go plain", id: "cancel" })),
+    ];
+  },
+};
+
+const BACK = { first: () => "hello", hearing: () => (view.setup ? "hello" : "home"), mic: () => (any() ? "hello" : "first"), talk: () => "mic", ready: () => (state.hear ? "talk" : "hearing"), model: () => "home", prefs: () => "home", pref: () => "prefs", key: () => view.from, custom: () => view.from, service: () => view.up, login: () => view.from };
+const SKIP = { first: "mic", mic: "talk", talk: "ready" };
+
+const finish = () => tell("finish");
+function sure(id, question, yes, act) {
+  return view.sure === id && [el("span", { style: "flex:1;font-size:14px" }, w(question)), text(w("cancel"), () => move({ sure: "" }), { id: "no" }), text(w(yes), () => { act(); move({ sure: "" }); }, { class: "txt sure", id: "yes" })];
+}
+
+let talking;
+function say(words) {
+  const b = document.getElementById("ball");
+  b.classList.remove("tap");
+  void b.offsetWidth;
+  b.classList.add("tap");
+  view.said = words;
+  clearTimeout(talking);
+  talking = setTimeout(() => { view.said = ""; if (view.page === "home") draw(); }, 1800);
+}
+
+function choose(id, value, words, mark) {
+  if (id === "lang") state.lang = value;
+  if (id === "work" || id === "hear") {
+    state[id] = value;
+    state.service[id] = "";
+  }
+  say(id === "lang" ? (value === "zh" ? "中文" : "English") : words ? w(words) : "");
+  fresh = mark || "";
+  draw();
+  fresh = "";
+  tell("set", { id, value });
+}
+function grab() {
+  view.wrong = "";
+  view.grab = !view.grab;
+  tell("grab", { on: view.grab });
+  draw();
+}
+
+function move(to) {
+  if (view.grab) tell("grab", { on: false });
+  const from = view.page;
+  const other = to.page && to.page !== from;
+  if (other && from === "pref") {
+    if (!fits(view.was, clean(view.text))) return view.sure || move({ sure: "give-up" });
+    keep(view.was, clean(view.text));
+  } else if (other) view.at = document.querySelector(".lines")?.scrollTop || 0;
+  if (!to.linked && ((from === "login" && view.busy && other) || (view.test === "run" && (other || to.test === null)))) tell("cancel");
+  if (other) view = { ...view, busy: false, wrong: "", sure: "", said: "", key: "", edit: false, form: {}, test: null, names: null, linked: false };
+  view.grab = false;
+  if (other) view.pick = false;
+  if (other) document.getElementById("page").classList.toggle("back", BACK[from]?.() === to.page);
+  view = { ...view, ...to };
+  const hears = view.page === "mic" || view.pick;
+  if (hears !== hearing) {
+    tell("hear", { on: (hearing = hears) });
+    heard = Date.now();
+  }
+  draw(other);
+  if (other) level(0);
+}
+
+let held = 0, late = 0;
+const after = (ms) => {
+  clearTimeout(late);
+  late = setTimeout(() => { late = 0; if (view.page !== "prefs" || document.activeElement?.tagName !== "INPUT") draw(); }, ms);
+};
+addEventListener("pointerdown", () => { held = Date.now(); }, true);
+for (const up of ["pointerup", "pointercancel"]) addEventListener(up, () => { held = 0; if (late) after(0); }, true);
+function positionBall(instant) {
+  const ball = document.getElementById("ball");
+  const [size, y] = BALL[view.page] || [0, 40];
+  const z = state?.zoom || view.zoom || 82;
+  ball.style.transition = instant ? "none" : "";
+  const slot = view.page === "home" ? document.getElementById("hero-slot") : null;
+  if (slot) {
+    const r = slot.getBoundingClientRect();
+    if (r.width < 1) { requestAnimationFrame(() => positionBall(true)); return; }
+    const dx = (r.left + r.width / 2) - innerWidth / 2;
+    const dy = (r.top + r.height / 2) - 100;
+    // Gentle proportional echo inside the left hero slot (so 120% never overflows the card), while the real top floating window scales 1:1 live!
+    const echo = 0.84 + ((z - 60) / 60) * 0.28;
+    const sc = (98 * echo) / 200;
+    ball.style.transform = `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sc.toFixed(4)})`;
+  } else {
+    ball.style.transform = `translate(0px, ${y - 100}px) scale(${((size || 60) * 0.82 / 200).toFixed(4)})`;
+  }
+}
+
+function draw(other) {
+  if (!state) return;
+  if (!other && Date.now() - held < 800) return after(800);
+  clearTimeout(late);
+  late = 0;
+  const page = document.getElementById("page"), ball = document.getElementById("ball"), focus = document.activeElement?.id, before = Object.fromEntries([...document.querySelectorAll(".thumb")].map((t) => [t.id, t.style.transform])), at = document.querySelector(".many,#pop,.lines,#long")?.scrollTop, was = !!document.getElementById("pop");
+  document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+  page.classList.toggle("is-home", view.page === "home");
+  const back = BACK[view.page]?.(), skip = view.setup && SKIP[view.page];
+  page.replaceChildren(el("header", {}, back ? el("button", { class: "ico", "aria-label": w("back"), id: "back", onclick: () => move({ page: back }) }, icon("back")) : el("span"), skip && text(w("skip"), () => move({ page: skip }), { id: "skip" })), ...PAGES[view.page]().flat().filter(Boolean));
+  document.querySelectorAll(".tip").forEach(place);
+  const [size] = BALL[view.page] || [0, 40];
+  positionBall();
+  ball.style.opacity = size ? 1 : 0;
+  ball.classList.toggle("hand", view.page === "first");
+  ball.classList.toggle("ear", view.page === "hearing" || view.page === "mic");
+  ball.classList.toggle("wait", !!view.busy && !ball.classList.contains("ear"));
+  if (other) {
+    page.classList.remove("in");
+    void page.offsetWidth;
+    page.classList.add("in");
+    const first = view.page === "service" && view.id ? !view.form.model && "c-model" : ["key", "c-url", "long", "next"].find((id) => document.getElementById(id));
+    if (first) document.getElementById(first).focus({ focusVisible: false });
+    const rows = document.querySelector(".lines"), box = document.getElementById("long");
+    if (rows) rows.scrollTop = view.at;
+    if (box) box.setSelectionRange(...(view.text === view.was ? [0, 0] : [view.text.length, view.text.length]));
+    if (box) box.scrollTop = view.text === view.was ? 0 : 1e6;
+    return;
+  }
+  page.classList.remove("in");
+  const list = document.querySelector(".many,#pop,.lines,#long");
+  if (list && at) list.scrollTop = at;
+  if (list?.id === "pop") {
+    list.style.top = document.getElementById("mic").getBoundingClientRect().bottom - 2 + "px";
+    if (was) list.style.animation = "none";
+  }
+  if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
+  for (const t of document.querySelectorAll(".thumb")) {
+    const to = t.style.transform;
+    if (before[t.id] && before[t.id] !== to) {
+      t.style.transform = before[t.id];
+      void t.offsetWidth;
+      t.style.transform = to;
+    }
+  }
+}
+
+function level(v) {
+  document.getElementById("ball").style.setProperty("--v", view.page === "mic" ? v.toFixed(3) : 0);
+  document.querySelectorAll(".bars i").forEach((b, i, all) => {
+    const on = v * all.length > i;
+    b.style.transform = `scaleY(${on ? 0.45 + 0.55 * Math.abs(Math.sin(i * 1.7 + v * 9)) : 0.18})`;
+    b.style.opacity = on ? 1 : 0.22;
+  });
+  if (v > 0.08) heard = Date.now();
+  const q = document.getElementById("quiet");
+  if (q) q.textContent = hearing && state.talk.mics.length && Date.now() - heard > 6000 ? w("quiet") : "";
+}
+
+
+const NEAR = 200;
+const clean = (text) => text.replace(/\r\n?/g, "\n").split("\n").map((l) => l.trimEnd()).join("\n").trim();
+const size = (all) => [...all.join("\n")].length;
+function changed(was, text) {
+  const all = [...state.prefs.lines], at = was === null ? -1 : all.indexOf(was);
+  all.splice(at < 0 ? all.length : at, at < 0 ? 0 : 1, ...(text ? [text] : []));
+  return all;
+}
+const left = (was, text) => state.prefs.most - (text ? size(changed(was, text)) : size(changed(was, "x")) - 1);
+const fits = (was, text) => !text || left(was, text) >= Math.min(0, state.prefs.most - size(state.prefs.lines));
+let sent = null;
+function keep(was, text) {
+  if (text === (was ?? "")) return;
+  const now = changed(was, text);
+  tell("prefs", { was: state.prefs.lines, now });
+  sent = { was, text };
+  state.prefs.lines = now;
+  if (was === null) view.at = 1e6;
+}
+const pen = document.createElement("canvas").getContext("2d");
+function wide(l) {
+  pen.font = "15px " + getComputedStyle(document.body).fontFamily;
+  return l.includes("\n") || pen.measureText(l).width > 268;
+}
+
+
+function learn(s) {
+  state = s;
+  for (const side of ["work", "hear"]) last[side] = s.service[side] || last[side];
+}
+const SAYS = {
+  state(m) {
+    const start = !state;
+    learn(m.state);
+    if (start && state.page === "speak" && any()) return move({ page: "home", pick: true });
+    if (start && (state.page === "work" || state.page === "hear") && any()) return open(state.page);
+    if (start) return move(state.first ? { page: "hello", setup: true } : { page: any() ? "home" : "first", setup: !any() });
+    if (view.page === "service" && view.id && !state.services.some((x) => x.id === view.id) && (view.setup || any())) return move({ page: view.up, tab: state.services.length ? "custom" : tabOf(view.side) });
+    const typing = document.activeElement?.tagName === "INPUT" || view.page === "pref";
+    if (view.setup) return typing || draw();
+    if (!any() && !["key", "custom", "login"].includes(view.page)) return move({ page: "first", setup: true });
+    typing || draw();
+  },
+  connected(m) {
+    const side = m.side;
+    learn(m.state);
+    if (side === "work" && !state.hear) return move({ page: "hearing", linked: true });
+    if (view.setup) return move({ page: "mic", linked: true });
+    fresh = m.id || m.who;
+    if (view.from === "hearing") move({ page: "home", linked: true });
+    else move({ page: "model", side, tab: tabOf(side), linked: true, busy: false, wrong: "", key: "", edit: false, form: {}, test: null });
+    fresh = "";
+  },
+  unsaved: () => sent?.text && view.page !== "pref" && move({ page: "pref", ...sent }),
+  failed(m) {
+    if (view.busy) move({ busy: false, wrong: m.why, cure: m.cure });
+  },
+  tested(m) {
+    if (view.test === "run") move({ test: { ok: m.ok, text: m.text, bad: m.bad } });
+  },
+  models(m) {
+    if (view.names?.n !== m.n) return;
+    view.names.all = m.names;
+    if (document.getElementById("c-model")) offer();
+  },
+  full(m) {
+    for (const x of m.services) Object.assign(state.services.find((y) => y.id === x.id) || {}, { full: x.full });
+    if (["home", "model", "custom"].includes(view.page) && document.activeElement?.tagName !== "INPUT") draw();
+  },
+  pasted(m) {
+    if (document.getElementById("key") && !view.busy) move({ key: m.text, wrong: "" });
+  },
+  level: (m) => state && level(m.v),
+  go: (m) => state && !view.setup && move(m.page === "speak" ? { page: "home", pick: true } : { page: "model", side: m.page === "hear" ? "hear" : "work", tab: tabOf(m.page === "hear" ? "hear" : "work") }),
+  key(m) {
+    if (!view.grab) return;
+    if (m.stop) { view.grab = false; return draw(); }
+    if (!m.key) { view.wrong = w("badkey"); return draw(); }
+    state.talk.key = m.key;
+    state.talk.name = m.name;
+    view.grab = false;
+    choose("key", m.key, "", "hot");
+  },
+};
+let drawn = false;
+host?.addEventListener("message", (e) => {
+  SAYS[e.data.say]?.(e.data);
+  if (state && !drawn) { drawn = true; requestAnimationFrame(() => tell("drawn")); }
+});
+addEventListener("resize", () => state && positionBall(true));
+addEventListener("keydown", (e) => {
+  if (view.grab) return e.preventDefault(); // the program looks at it
+  if (e.key === "Escape" && view.pick) return move({ pick: false });
+  const back = e.key === "Escape" && BACK[view.page]?.();
+  if (back) move({ page: back });
+  else if (e.key === "Escape" && !view.setup) tell("close");
+});
+addEventListener("contextmenu", (e) => !["INPUT", "TEXTAREA"].includes(e.target.tagName) && e.preventDefault());
+addEventListener("dragstart", (e) => e.preventDefault());
+tell("ready", { scale: devicePixelRatio });
+</script>
+</body>
+</html>
