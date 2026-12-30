@@ -14,6 +14,7 @@ use windows::core::PCWSTR;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Native {
     App(&'static str),
+    Installed(&'static str, &'static str),
     Site(&'static str),
     Volume(Level),
     Brightness(Level),
@@ -54,6 +55,21 @@ pub fn parse(words: &str, ask_first: bool) -> Option<Action> {
         "撤销" | "undo" => "ctrl+z",
         "重做" | "redo" => "ctrl+y",
         "保存" | "save" if !ask_first => "ctrl+s",
+        "关闭窗口" | "关掉窗口" | "关闭当前窗口" | "close window" if !ask_first => "alt+f4",
+        "新建标签页" | "新标签页" | "new tab" => "ctrl+t",
+        "关闭标签页" | "关掉标签页" | "close tab" => "ctrl+w",
+        "恢复标签页" | "重新打开标签页" | "reopen tab" => "ctrl+shift+t",
+        "下一个标签页" | "切换标签页" | "next tab" => "ctrl+tab",
+        "上一个标签页" | "previous tab" => "ctrl+shift+tab",
+        "刷新" | "刷新页面" | "refresh" => "f5",
+        "放大页面" | "zoom in" => "ctrl+=",
+        "缩小页面" | "zoom out" => "ctrl+-",
+        "左分屏" | "窗口靠左" | "snap left" => "win+left",
+        "右分屏" | "窗口靠右" | "snap right" => "win+right",
+        "任务视图" | "多桌面" | "task view" => "win+tab",
+        "暂停" | "播放" | "暂停播放" | "播放暂停" | "play pause" => "media_play_pause",
+        "下一首" | "下一曲" | "next track" => "media_next",
+        "上一首" | "上一曲" | "previous track" => "media_prev",
         "切换窗口" | "切换应用" | "上一个窗口" | "switch window" => "alt+tab",
         "显示桌面" | "回到桌面" | "回桌面" | "show desktop" => "win+d",
         "最大化窗口" | "最大化当前窗口" => "win+up",
@@ -81,7 +97,18 @@ pub fn parse(words: &str, ask_first: bool) -> Option<Action> {
         "调低音量" | "调小音量" | "声音小一点" | "volume down" => Volume(Level::Change(-5)),
         "调高亮度" | "调亮屏幕" | "brightness up" => Brightness(Level::Change(5)),
         "调低亮度" | "调暗屏幕" | "brightness down" => Brightness(Level::Change(-5)),
-        _ => level(s, "音量").map(Volume).or_else(|| level(s, "亮度").map(Brightness))?,
+        _ => {
+            if let Some(op) = level(s, "音量").map(Volume).or_else(|| level(s, "亮度").map(Brightness)) {
+                op
+            } else if !cfg!(test)
+                && let Some(app_q) = ["打开", "启动", "open ", "launch "].iter().find_map(|p| s.strip_prefix(p)).map(str::trim)
+                && let Some((name, aumid)) = crate::start_menu::find_installed_static(app_q)
+            {
+                Installed(name, aumid)
+            } else {
+                return None;
+            }
+        }
     };
     Some(Action::Local(op))
 }
@@ -147,7 +174,7 @@ if ($r.ReturnValue -ne 0) { exit 1 }
 impl Native {
     pub fn label(self) -> String {
         match self {
-            Self::App(name) => format!("打开 {name}"),
+            Self::App(name) | Self::Installed(name, _) => format!("打开 {name}"),
             Self::Site(url) => format!("打开 {url}"),
             Self::Lock => "锁屏".into(),
             Self::Brightness(_) => "调节亮度".into(),
@@ -160,6 +187,11 @@ impl Native {
     pub fn execute(self) -> bool {
         match self {
             Self::App(name) => system_dir().is_some_and(|dir| Command::new(dir.join(name)).spawn().is_ok()),
+            Self::Installed(_, aumid) => {
+                let target = format!("shell:AppsFolder\\{aumid}");
+                let wide: Vec<_> = target.encode_utf16().chain([0]).collect();
+                unsafe { ShellExecuteW(None, None, PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+            }
             Self::Site(url) => {
                 let wide: Vec<_> = url.encode_utf16().chain([0]).collect();
                 unsafe { ShellExecuteW(None, None, PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL).0 as isize > 32 }
@@ -179,9 +211,11 @@ mod tests {
         for text in ["别打开记事本", "打开记事本然后复制", "打开计算器？", "复制并发送", "打开https://example.org", "打开记事本\n锁屏", "保存", "按回车", "音量调到101", "亮度调到-2", "把亮度调到50;exit"] {
             assert_eq!(parse(text, true), None, "{text}");
         }
-        for text in ["请帮我打开记事本。", "复制", "切换窗口", "打开 GitHub", "截图", "Lock screen", "音量调低一点", "取消静音"] {
+        for text in ["请帮我打开记事本。", "复制", "切换窗口", "打开 GitHub", "截图", "Lock screen", "音量调低一点", "取消静音", "新建标签页", "关闭标签页", "左分屏", "下一首", "刷新页面"] {
             assert!(parse(text, true).is_some(), "{text}");
         }
+        assert_eq!(parse("关闭窗口", true), None, "respects ask_first");
+        assert_eq!(parse("关闭窗口", false), Some(Action::Hotkey { keys: "alt+f4".into() }));
         assert_eq!(parse("把亮度调到45%", true), Some(Action::Local(Native::Brightness(Level::Set(45)))));
         assert_eq!(parse("把音量设为0", true), Some(Action::Local(Native::Volume(Level::Set(0)))));
         assert!(Action::from_fields("local", &Default::default()).is_none());

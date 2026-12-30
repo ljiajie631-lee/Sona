@@ -105,6 +105,7 @@ impl Case {
         self.omit_marks = !marks && !any(&["画", "圈", "标", "指出", "指给", "在哪", "哪里", "哪儿", "教", "怎么", "演示", "引导", "箭头", "擦", "高亮", "批注", "贴个", "屏幕上写", "draw", "annotat", "highlight", "mark", "show me", "guide", "where", "how ", "circle", "label", "point out", "arrow"]);
         self.omit_history = !looking_back && !any(&["刚", "之前", "上次", "上一", "回看", "回放", "闪过", "历史", "刚才", "先前", "前面", "比较", "对比", "变化", "earlier", "previous", "before", "last ", "compare", "replay", "history", "changed"]);
         self.film &= !self.omit_history;
+        self.records &= !self.omit_history;
         self.wipe_step &= !self.omit_marks;
         self
     }

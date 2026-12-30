@@ -556,7 +556,11 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args,
         speed: cfg.mouse.speed,
         paces: (&cfg.mouse).into(),
         letter: cfg.keyboard.letter_ms,
-        settle: frame::Settle { first: ms(cfg.screen.first_change_ms), quiet: ms(cfg.screen.quiet_ms), max: ms(cfg.screen.max_settle_ms) },
+        settle: if cfg.model.eco {
+            frame::Settle { first: ms(cfg.screen.first_change_ms.min(220)), quiet: ms(cfg.screen.quiet_ms.min(90)), max: ms(cfg.screen.max_settle_ms.min(1000)) }
+        } else {
+            frame::Settle { first: ms(cfg.screen.first_change_ms), quiet: ms(cfg.screen.quiet_ms), max: ms(cfg.screen.max_settle_ms) }
+        },
         stroke: ms(cfg.mouse.stroke_ms),
         generation: generation.clone(),
         reserved: [&toggle, &confirm].into_iter().chain(talk.is_some().then_some(&alone)).cloned().collect(),

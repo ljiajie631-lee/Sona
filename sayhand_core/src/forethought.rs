@@ -6,6 +6,8 @@ use crate::vision::Before;
 
 /// What is shorter needs no plan: so many Chinese characters, or half as many words.
 const LONG: usize = 12;
+/// In Eco mode, skip the extra `hard()` classifier call for short-to-medium single instructions.
+const ECO_LONG: usize = 22;
 /// After so many steps it is too late for one.
 const UNDER_WAY: usize = 3;
 /// So much of what was said earlier goes along when more is said about the same thing.
@@ -46,7 +48,8 @@ impl Agent {
         // what is typed does not come to Live
         let by_live = matches!(self.hearing, Hearing::Always { .. }) && !self.quiet && !self.task.whole;
         let (before, words) = self.task.to_weigh();
-        let says_little = if before.is_empty() { length(words) < LONG } else { length(words) == 0 || phrases::is_confirm(words) || phrases::is_tail(words) || phrases::calls_off(words) };
+        let min_len = if self.cfg.model.eco { ECO_LONG } else { LONG };
+        let says_little = if before.is_empty() { length(words) < min_len } else { length(words) == 0 || phrases::is_confirm(words) || phrases::is_tail(words) || phrases::calls_off(words) };
         if by_live || self.task.open || self.task.think || self.cfg.provider.think == "none" || self.vision.ponders() || says_little {
             return;
         }

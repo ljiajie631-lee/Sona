@@ -557,25 +557,65 @@ fn how_long(about: &str, short: bool) -> String {
     about.replace("{first}", &seconds(s.first)).replace("{most}", &seconds(s.max))
 }
 
+/// Ultra-compact 1-line tool/step descriptions used only when `case.compact` (Eco mode) is active,
+/// keeping the exact strict JSON schema while cutting fixed tool-prefix tokens significantly.
+fn eco_desc(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "act" => "按顺序执行一组确定的键鼠步骤",
+        "click" => "左键单击",
+        "double_click" => "左键双击",
+        "right_click" => "右键单击",
+        "move" => "移动光标",
+        "drag" => "拖拽到目标点",
+        "hold" => "按住键或鼠标键直到 release",
+        "release" => "松开按住的键",
+        "scroll" => "在坐标处滚轮滚动",
+        "type_text" => "输入文字",
+        "hotkey" => "按快捷键如 ctrl+c、win+d",
+        "open_app" => "通过开始菜单打开程序",
+        "pause" => "等待毫秒",
+        "wait" => "等待用户、步骤或画面变化",
+        "task" => "设置当前任务短名",
+        "take_note" => "记录重要结果供后续参考",
+        "watch" => "监控区域短暂变化",
+        "look_closer" => "查看更清晰画面或局部放大图",
+        "switch_display" => "切换显示器",
+        "look_back" => "查看较早截图",
+        "past_days" => "查询历史记录",
+        "remember" => "记住或修改用户长期偏好",
+        "ask_confirm" => "不可逆操作前请求用户确认",
+        "reply" => "向用户展示简短文字答复",
+        "done" => "任务已完成",
+        "act_erase" => "擦除屏幕标注",
+        "stay" => "停留时长",
+        "mark_id" => "标注编号",
+        "reply_text" => "回复正文",
+        "target" => "目标控件文字与位置",
+        "small" => "是否为细小密集目标",
+        _ => return None,
+    })
+}
+
 /// What each function is for is written in tools.toml. For marks and answers the points or the text come last, so drawing and writing can
 /// start while they arrive.
 pub fn tools(p: &Prompts, case: Case) -> Value {
+    let desc = |name: &str| if case.compact { eco_desc(name).unwrap_or_else(|| p.tool(name)) } else { p.tool(name) };
     let int = json!({"type": "integer"});
     let string = json!({"type": "string"});
     let maybe = json!({"type": ["integer", "null"]});
     let color = json!({"type": "string", "enum": annotate::COLORS});
     let plate = json!({"type": "string", "enum": annotate::PLATES});
     let size = json!({"type": "string", "enum": annotate::SIZES});
-    let stay = json!({"type": "string", "enum": annotate::STAYS, "description": p.tool("stay")});
-    let mark = json!({"type": "string", "description": p.tool("mark_id")});
+    let stay = json!({"type": "string", "enum": annotate::STAYS, "description": desc("stay")});
+    let mark = json!({"type": "string", "description": desc("mark_id")});
     let xy = json!({"x": int, "y": int});
     // a model that finds small things only at the second look says what it is after, and whether it is small. In words first: that alone
     // makes it hit more often
     let pressed = if case.parts || case.ground {
-        let target = if case.parts { p.tool("target") } else { "简短描述要点击的控件和位置" };
+        let target = if case.parts { desc("target") } else { "简短描述要点击的控件和位置" };
         let mut all = json!({"target": {"type": "string", "description": target}});
         if case.twice {
-            all["small"] = json!({"type": "boolean", "description": if case.parts { p.tool("small") } else { "细小或密集的按钮" }});
+            all["small"] = json!({"type": "boolean", "description": if case.parts { desc("small") } else { "细小或密集的按钮" }});
         }
         all["x"] = int.clone();
         all["y"] = int.clone();
@@ -585,7 +625,7 @@ pub fn tools(p: &Prompts, case: Case) -> Value {
     };
     let f = |name: &str, props: Value| {
         let required: Vec<_> = props.as_object().unwrap().keys().cloned().collect();
-        json!({"type": "function", "name": name, "description": p.tool(name), "strict": true,
+        json!({"type": "function", "name": name, "description": desc(name), "strict": true,
             "parameters": {"type": "object", "properties": props, "required": required, "additionalProperties": false}})
     };
     let mut steps: Vec<Value> = STEPS.iter().filter(|&&name| name != WATCH || case.film).map(|&name| {
@@ -611,21 +651,25 @@ pub fn tools(p: &Prompts, case: Case) -> Value {
         props.extend(fields.as_object().expect("object").clone());
         let required: Vec<_> = props.keys().cloned().collect();
         // the function `wait` can wait for more than the step can
-        let about = if name == "wait" { how_long(p.tool("act_wait"), case.short_wait) } else { p.tool(name).into() };
+        let about = if name == "wait" {
+            if case.compact { "等待画面稳定".into() } else { how_long(p.tool("act_wait"), case.short_wait) }
+        } else {
+            desc(name).into()
+        };
         json!({"type": "object", "description": about, "properties": props, "required": required, "additionalProperties": false})
     }).collect();
     if case.wipe_step {
         // the marks go first, so it is offered first
-        steps.insert(0, json!({"type": "object", "description": p.tool("act_erase"), "properties": {"do": {"type": "string", "enum": ["erase"]}, "id": mark}, "required": ["do", "id"], "additionalProperties": false}));
+        steps.insert(0, json!({"type": "object", "description": desc("act_erase"), "properties": {"do": {"type": "string", "enum": ["erase"]}, "id": mark}, "required": ["do", "id"], "additionalProperties": false}));
     }
     let mut act = f(ACT, json!({"steps": {"type": "array", "items": {"anyOf": steps}}}));
-    if case.film {
+    if case.film && !case.compact {
         act["description"] = json!(format!("{}{}", p.tool(ACT), p.tool("act_film")));
     }
     let mut all = vec![act];
     if case.parts {
         let mut look = f("look_closer", json!({"x": int, "y": int, "to_x": int, "to_y": int}));
-        if case.twice {
+        if case.twice && !case.compact {
             look["description"] = json!(format!("{}{}", p.tool("look_closer"), p.tool("look_closer_second_look")));
         }
         all.push(look);
@@ -669,7 +713,7 @@ pub fn tools(p: &Prompts, case: Case) -> Value {
         all.push(f("ask_confirm", json!({"what": string})));
     }
     all.push(f("reply", json!({"x": maybe, "y": maybe, "size": size, "color": color, "plate": plate, "stay": stay,
-        "text": {"type": "string", "description": p.tool("reply_text")}, "finished": {"type": "boolean"}})));
+        "text": {"type": "string", "description": desc("reply_text")}, "finished": {"type": "boolean"}})));
     all.push(f("done", json!({})));
     json!(all)
 }

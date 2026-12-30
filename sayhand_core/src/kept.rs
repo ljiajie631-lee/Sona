@@ -95,6 +95,29 @@ impl Kept {
     }
 }
 
+/// True if the user's words contain an explicit signal about lasting preferences or remembering.
+pub(super) fn has_preference_cue(words: &str) -> bool {
+    let lower = words.to_lowercase();
+    const ZH: &[&str] = &[
+        "以后", "今后", "记住", "记下", "别再", "不要再", "总是", "默认", "习惯", "每次",
+        "偏好", "忘掉", "忘记", "别用", "都用", "少确认", "多确认", "少说话", "教我", "不要替我",
+    ];
+    const EN: &[&str] = &[
+        "always ", "never ", "remember", "forget", "prefer", "default", "from now on", "habit", "don't ask", "ask me first",
+    ];
+    ZH.iter().any(|k| words.contains(k)) || EN.iter().any(|k| lower.contains(k))
+}
+
+#[cfg(test)]
+#[test]
+fn eco_preference_cue_gates_background_wishes() {
+    assert!(has_preference_cue("以后默认用 Chrome 浏览器"));
+    assert!(has_preference_cue("记住我喜欢简洁回复"));
+    assert!(has_preference_cue("Always ask me first before deleting"));
+    assert!(!has_preference_cue("今天天气怎么样"));
+    assert!(!has_preference_cue("点一下右上角的关闭按钮"));
+}
+
 /// The end of a longer text.
 fn end(s: &str, n: usize) -> String {
     let more = s.chars().count().saturating_sub(n);
@@ -313,6 +336,10 @@ impl Agent {
             return; // the model has noticed it twice
         }
         self.kept.done.set((t.id, all.len()));
+        // In Eco mode, skip background `wishes` LLM calls unless the model called `remember` or the user gave a preference cue.
+        if self.cfg.model.eco && !noticed && !has_preference_cue(new) {
+            return;
+        }
         let earlier = self.past.iter().skip(self.past.len().saturating_sub(TASKS_BEFORE)).map(|p| p.task.heard.as_str());
         let before = earlier.chain([old]).filter(|s| !s.trim().is_empty()).map(|s| end(s, WORDS_BEFORE)).collect::<Vec<_>>().join("\n");
         self.put(m, Unwritten::Words(Words { before: hide(&before), words: end(&hide(new), WORDS), noticed }));
@@ -351,8 +378,12 @@ impl Agent {
             let to: DateTime<Local> = at(t.finished.unwrap_or(t.touched));
             let from = t.begun.map_or(to, |b| at(b.0).min(to));
             let done = steps.iter().filter(|s| !s.mark && s.result.starts_with(DONE));
-            let acts = done.flat_map(|s| s.acts.iter().filter_map(|a| afterwards::step(a, s.what.as_deref()))).collect();
+            let acts: Vec<String> = done.flat_map(|s| s.acts.iter().filter_map(|a| afterwards::step(a, s.what.as_deref()))).collect();
             let texts = steps.iter().filter(|s| ["take_note(", "reply("].iter().any(|k| s.text.starts_with(k))).filter_map(|s| s.words.clone()).collect();
+            // In Eco mode, skip background `note` LLM summarization for 0-action quick replies.
+            if self.cfg.model.eco && acts.is_empty() {
+                return;
+            }
             self.put(m, Unwritten::Task(Over::new(from, to, t.called.as_deref(), said, acts, texts, ending)));
         }
         self.write_up();

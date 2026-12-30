@@ -146,12 +146,20 @@ pub fn should_skip_image(eco: bool, can_look_closer: bool, user_text: &str, snap
     }
     if snap.hwnd == 0 || snap.controls.is_empty() { return false; }
     let lower = user_text.trim().to_lowercase();
-    let direct = ["点", "选择", "选中", "打开", "切换到", "click ", "select ", "open "].iter().any(|p| lower.starts_with(p));
+    let direct = [
+        "点", "点击", "点一下", "按一下", "双击", "右键", "选择", "选中", "勾选", "取消勾选",
+        "打开", "切换到", "click ", "double click ", "right click ", "select ", "open ", "check ", "toggle ", "press ",
+    ]
+    .iter()
+    .any(|p| lower.starts_with(p));
     let named = direct && snap.controls.iter().any(|c| c.role != "Doc" && !c.name.is_empty() && lower.contains(&c.name.to_lowercase()));
     let keyboard = is_pure_command(&lower) && ["按", "全选", "复制", "粘贴", "撤销", "重做", "press ", "copy", "paste", "undo", "redo"].iter().any(|p| lower.starts_with(p));
+    let scroll = ["往下滚", "往上滚", "向下滚", "向上滚", "往下翻", "往上翻", "scroll down", "scroll up"].iter().any(|p| lower.starts_with(p));
+    let focused_input = ["输入", "打字", "type "].iter().any(|p| lower.starts_with(p))
+        && snap.controls.iter().any(|c| c.role == "Input" && c.focused);
     let standalone = matches!(lower.as_str(), "打开记事本" | "打开计算器" | "open notepad" | "open calculator");
-    lower.chars().count() <= 36 && !lower.contains(['\n', '？', '?']) &&
-        ((snap.controls.len() >= RICH_THRESHOLD && named) || keyboard || standalone)
+    lower.chars().count() <= 40 && !lower.contains(['\n', '？', '?']) &&
+        ((snap.controls.len() >= RICH_THRESHOLD && named) || keyboard || scroll || focused_input || standalone)
 }
 
 fn clip_clean(s: &str, max_chars: usize) -> String {
@@ -400,6 +408,8 @@ mod tests {
         assert!(should_skip_image(true, true, "点一下设置", &rich, true));
         assert!(should_skip_image(true, true, "打开记事本", &sparse, true));
         assert!(should_skip_image(true, true, "按 Ctrl+S 保存", &sparse, true));
+        assert!(should_skip_image(true, true, "输入 hello world", &rich, true));
+        assert!(should_skip_image(true, true, "往下滚一点", &sparse, true));
 
         // Visual queries ALWAYS send screenshots even on rich UIA windows
         assert!(!should_skip_image(true, true, "帮我看看屏幕上写了什么", &rich, true));

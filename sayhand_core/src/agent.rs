@@ -876,6 +876,8 @@ struct Marking {
     drew: bool,
     /// Nothing but wiping so far.
     only_wiped: bool,
+    /// Only plain text reply bubbles so far (no position-sensitive drawings/labels).
+    only_reply: bool,
 }
 
 /// What a pen draws through these points of the desktop.
@@ -1580,17 +1582,21 @@ impl Agent {
             }
         }
         let whole = self.whole();
-        if !self.cfg.model.eco {
-            let vision = self.vision.clone();
-            let hold = self.cfg.model.quick.then(|| self.ledger.hold(&self.cfg.provider.model, &self.cfg.provider.tier, 0)).flatten();
-            if let Some(l) = self.line() { l.open(); }
-            tokio::spawn(async move {
-                vision.warm().await;
-                if let Some(h) = hold {
-                    vision.ask(Ask::quick(Task::new(0, whole).quick_prompt(), (false, false)), h, |_, _| ()).await;
-                }
-            });
+        let vision = self.vision.clone();
+        // Always pre-open WebSocket & TLS handshake (0 tokens, saves ~500-950ms on turn 1);
+        // only skip the token-spending warm-up quick prompt in Eco mode.
+        if let Some(l) = self.line() {
+            l.open();
         }
+        let hold = (!self.cfg.model.eco && self.cfg.model.quick)
+            .then(|| self.ledger.hold(&self.cfg.provider.model, &self.cfg.provider.tier, 0))
+            .flatten();
+        tokio::spawn(async move {
+            vision.warm().await;
+            if let Some(h) = hold {
+                vision.ask(Ask::quick(Task::new(0, whole).quick_prompt(), (false, false)), h, |_, _| ()).await;
+            }
+        });
         self.session = Some(s);
         self.last_voice = Instant::now();
         self.log.ev("session_open", json!({}));
@@ -2280,10 +2286,11 @@ impl Agent {
         if !task_case.omit_history {
             text += &self.pages.list(&frame, self.head.as_ref().map_or(0, |h| h.known.page));
         }
-        let uia_boxes = if skip_image {
+        if skip_image {
             text += &uia.format_for(&frame, size);
-            uia.boxes_in(&frame, size)
-        } else { vec![] };
+        }
+        // Keep UIA hit boxes on vision turns too (0 tokens) so second_look skips verified UIA targets.
+        let uia_boxes = uia.boxes_in(&frame, size);
         let link = conn.map(|conn| Link {
             conn,
             from: self.head.as_ref().map(|h| h.at.clone()),
@@ -3476,7 +3483,7 @@ impl Agent {
             {
                 self.log.ev("first_act", v);
             }
-            self.marking = Some(Marking { flight, why, open: None, reply: None, drew: false, only_wiped: true });
+            self.marking = Some(Marking { flight, why, open: None, reply: None, drew: false, only_wiped: true, only_reply: true });
         }
         if matches!(a, Action::Reply { near: None, .. }) {
             frame = self.store.latest().unwrap_or(frame);
@@ -3534,6 +3541,7 @@ impl Agent {
             return true;
         }
         m.only_wiped &= matches!(a, Action::Erase { .. });
+        m.only_reply &= matches!(a, Action::Reply { .. });
         let before = self.ink.watch.seen();
         let effect = match cmd {
             _ if shut => None,
@@ -3629,8 +3637,9 @@ impl Agent {
             // a look at the marks alone does not change whose turn it is
             self.task.step = waits == Some(WaitFor::Step) || self.task.step && after_marks(m.why) && self.task.finished.is_none() && waits.is_none();
             self.rest();
-            // whether everything can be read and is in the right place is for the model to see, also after it has corrected something
-            if m.drew && self.look.is_none() {
+            // whether everything can be read and is in the right place is for the model to see, also after it has corrected something;
+            // in Eco mode skip redundant full-screen review for plain text replies (no drawn arrows/boxes/labels)
+            if m.drew && self.look.is_none() && !(self.cfg.model.eco && m.only_reply) {
                 self.look = Some((Instant::now(), REVIEW));
             }
         } else if waits == Some(WaitFor::Screen) {
