@@ -158,7 +158,7 @@ def ensure_native_sayhand_config(
         text = _set_toml_key(text, "mouse", "speed", f'"{old_mouse}"')
 
     # Ensure native Sona ChatGPT subscription default when user is signed in
-    chatgpt_dat = Path(os.environ.get("USERPROFILE", "")) / ".sayhand" / "chatgpt.dat"
+    chatgpt_dat = Path(os.environ.get("USERPROFILE", "")) / ".sona" / "chatgpt.dat"
     if chatgpt_dat.is_file() and _get_toml_key(text, "provider.openai", "auth") in (None, "api_key"):
         # Only default to chatgpt plan if no OPENAI_API_KEY is explicitly set
         if not os.environ.get("OPENAI_API_KEY"):

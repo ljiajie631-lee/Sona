@@ -124,6 +124,8 @@ pub struct Ask {
     pub open: bool,
     /// UIA text-only fast-path: keep full tools, coordinate space & conversation link, but omit the full-screen JPEG.
     pub skip_image: bool,
+    /// Zero-screenshot clipboard or screen-independent pure Q&A fast-path.
+    pub text_fast: bool,
     pub delta: bool,
     pub task_case: Option<Case>,
     pub sharp: bool,
@@ -140,7 +142,7 @@ impl Ask {
 
     /// A question that only needs the words.
     pub fn quick(text: String, marks: (bool, bool)) -> Self {
-        Self { frame: None, cross: None, back: vec![], text, marks, views: vec![], film: None, think: false, plain: false, size: (1920, 1080), scale: 1.0, link: None, open: false, skip_image: false, delta: false, task_case: None, sharp: false, uia_boxes: vec![], model: None }
+        Self { frame: None, cross: None, back: vec![], text, marks, views: vec![], film: None, think: false, plain: false, size: (1920, 1080), scale: 1.0, link: None, open: false, skip_image: false, text_fast: false, delta: false, task_case: None, sharp: false, uia_boxes: vec![], model: None }
     }
 }
 
@@ -589,6 +591,10 @@ impl Vision {
             content.extend(picture(format!("Screen now, {}x{} pixels:", a.size.0, a.size.1), url));
         } else if a.delta {
             content.push(json!({"type":"input_text","text":format!("Use full-screen coordinates {}x{}. If context is missing use look_closer.",a.size.0,a.size.1)}));
+        } else if a.skip_image && a.text_fast {
+            content.push(json!({"type": "input_text", "text":
+                "Screenshot omitted in text/clipboard fast mode to save tokens and latency. Reply directly (using any clipboard text above if applicable), or call look_closer if you actually need to see the screen."
+            }));
         } else if a.skip_image {
             content.push(json!({"type": "input_text", "text": format!(
                 "Screen coordinate space is {}x{} pixels. Screenshot omitted in UIA fast mode to save tokens and latency; act directly using the Foreground window UIA coordinates above (or hotkeys/open_app), or call look_closer if you need to see the actual screen image.",
@@ -918,6 +924,7 @@ impl Vision {
         let mut row = Row::default();
         let t0 = Instant::now();
         let fast_routed = a.model.is_some();
+        let text_fast = a.text_fast;
         let req_model = a.model.clone().unwrap_or_else(|| self.provider.model.clone());
         let (quality, frame, cross, back, views, film, skip_image, uia_boxes) = (self.quality, a.frame.clone(), a.cross, std::mem::take(&mut a.back), std::mem::take(&mut a.views), a.film.take(), a.skip_image, std::mem::take(&mut a.uia_boxes));
         let delta = a.delta;
@@ -1010,7 +1017,7 @@ impl Vision {
                     let usage = json!({"in": u["input_tokens"], "cached": u["input_tokens_details"]["cached_tokens"], "written": u["input_tokens_details"]["cache_write_tokens"],
                         "out": u["output_tokens"], "thought": u["output_tokens_details"]["reasoning_tokens"], "kb": kb, "encoded_ms": encoded, "headers_ms": headers, "server_ms": server});
                     if let Some(h) = hold.take() {
-                        let mut info = json!({"model": req_model, "tier": tier, "usage": usage, "uia": skip_image, "delta": delta, "fast_routed": fast_routed});
+                        let mut info = json!({"model": req_model, "tier": tier, "usage": usage, "uia": skip_image, "text_fast": text_fast, "delta": delta, "fast_routed": fast_routed});
                         if self.auth.plan().is_some() {
                             info["worth"] = json!(worth);
                         }

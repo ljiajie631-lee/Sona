@@ -2199,7 +2199,7 @@ impl Agent {
             let s = if h.known.task == self.task.id { self.task.since(h.known.heard) } else { self.task.heard.as_str() };
             if s.trim().is_empty() { self.task.heard.as_str() } else { s }
         });
-        let allow_fast = self.cfg.model.eco && self.cfg.model.uia && self.opts.sim.is_none() && !cfg!(test)
+        let allow_fast_base = self.cfg.model.eco && self.opts.sim.is_none() && !cfg!(test)
             && self.vision.case.compact && matches!(why, "speech" | "live")
             && !self.task.open && !self.cfg.provider.precise
             && !looks
@@ -2212,14 +2212,25 @@ impl Agent {
             && cross.is_none()
             && !last_unmoved
             && self.task.trouble == 0;
+        let allow_fast = allow_fast_base && self.cfg.model.uia;
         let can_look_closer = self.vision.case.parts || self.vision.case.small;
         let foreground = self.foreground();
-        let uia = if allow_fast && can_look_closer && !crate::uia::wants_vision(recent_words) {
+        let fast_text = crate::text_fast::classify(
+            self.cfg.model.eco,
+            can_look_closer,
+            allow_fast_base,
+            self.task.steps.len(),
+            recent_words,
+            crate::text_fast::read_clipboard_safe,
+        );
+        let text_fast = fast_text.is_some();
+        let uia = if !text_fast && allow_fast && can_look_closer && !crate::uia::wants_vision(recent_words) {
             crate::uia::scan_foreground([frame.x, frame.y, frame.w as i32, frame.h as i32])
         } else { crate::uia::Snapshot::default() };
-        let skip_image = uia.hwnd as u64 == foreground && foreground == self.foreground()
+        let uia_skip = !text_fast && uia.hwnd as u64 == foreground && foreground == self.foreground()
             && crate::uia::should_skip_image(self.cfg.model.eco, can_look_closer, recent_words, &uia, allow_fast);
-        let wants_vision = crate::uia::wants_vision(recent_words);
+        let skip_image = text_fast || uia_skip;
+        let wants_vision = !text_fast && crate::uia::wants_vision(recent_words);
         let (use_fast, switch_chain) = route_fast_model(
             self.cfg.model.eco,
             self.cfg.model.fast_route,
@@ -2235,6 +2246,7 @@ impl Agent {
             last_unmoved,
             self.task.trouble,
             skip_image,
+            text_fast,
             recent_words,
         );
         if switch_chain {
@@ -2290,7 +2302,7 @@ impl Agent {
         let awaits = why == "next step" && self.task.steps.last().is_some_and(|s| s.text == Action::Wait { on: WaitFor::Screen }.describe());
         let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: !skip_image && !delta, sharp: !skip_image && (!small || self.cfg.provider.small_height == FULL), fast_model: use_fast, page: self.pages.newest(), back: !back.is_empty(), think, open: self.task.open, whole: self.task.whole, awaits, clearing: told || clearing, preferences: self.preferences(), asked: self.looked };
         let req_model = routed_model.as_deref().unwrap_or(&self.cfg.provider.model);
-        self.log.ev("ask", json!({"id": id, "why": why, "heard": self.task.heard.chars().count(), "images": images, "height": size.1, "parts": views.iter().map(|v| v.area).collect::<Vec<_>>(), "film": film.as_ref().map(|f| json!({"looks": f.looks, "size": f.size, "ms": took})), "uia": uia.controls.len(), "uia_ms": uia.ms, "uia_capped": uia.capped, "fast_uia": skip_image, "delta_only": delta, "fast_routed": use_fast, "model": req_model, "screen": frame.display + 1, "think": think,
+        self.log.ev("ask", json!({"id": id, "why": why, "heard": self.task.heard.chars().count(), "images": images, "height": size.1, "parts": views.iter().map(|v| v.area).collect::<Vec<_>>(), "film": film.as_ref().map(|f| json!({"looks": f.looks, "size": f.size, "ms": took})), "uia": uia.controls.len(), "uia_ms": uia.ms, "uia_capped": uia.capped, "fast_uia": uia_skip, "text_fast": text_fast, "delta_only": delta, "fast_routed": use_fast, "model": req_model, "screen": frame.display + 1, "think": think,
             "line": conn, "from": self.head.as_ref().map(|h| h.flight), "tokens": self.head.as_ref().map(|h| h.tokens)}));
         let layout = displays::layout(&self.view.displays(), frame.display);
         self.task.steps.iter_mut().chain(self.past.iter_mut().flat_map(|p| p.task.steps.iter_mut())).for_each(|s| s.put_on(&frame, size));
@@ -2311,7 +2323,9 @@ impl Agent {
         if !task_case.omit_history {
             text += &self.pages.list(&frame, self.head.as_ref().map_or(0, |h| h.known.page));
         }
-        if skip_image {
+        if let Some(ft) = &fast_text {
+            text += &ft.format_context();
+        } else if uia_skip {
             text += &uia.format_for(&frame, size);
         }
         // Keep UIA hit boxes on vision turns too (0 tokens) so second_look skips verified UIA targets.
@@ -2326,7 +2340,7 @@ impl Agent {
             // nothing goes on from an answer, so nothing else would ever end it
             self.filmed = None;
         }
-        let ask = Ask { frame: Some(frame), cross, back, text, marks: (false, false), views, film, think, size, scale, link, open: self.task.open, plain: false, skip_image, delta, task_case: Some(task_case), sharp: self.sharp, uia_boxes, model: routed_model };
+        let ask = Ask { frame: Some(frame), cross, back, text, marks: (false, false), views, film, think, size, scale, link, open: self.task.open, plain: false, skip_image, text_fast, delta, task_case: Some(task_case), sharp: self.sharp, uia_boxes, model: routed_model };
         // what is asked while the user still talks waits for a word of its own
         let twin = self.cfg.provider.twice && !looks && !ask.open && !matches!(why, "hedge" | AFRESH | AHEAD) && self.unheard == 0;
         if let Some(hold) = twin.then(|| self.ledger.hold(&self.cfg.provider.model, &self.cfg.provider.tier, images)).flatten() {
@@ -4696,6 +4710,7 @@ fn route_fast_model(
     last_unmoved: bool,
     trouble: u32,
     skip_image: bool,
+    text_fast: bool,
     words: &str,
 ) -> (bool, bool) {
     let prev_fast = head_fast.unwrap_or(false);
@@ -4703,8 +4718,8 @@ fn route_fast_model(
         return (false, prev_fast);
     }
     let need_main = think || sharp || looks || has_marks || has_back_or_film || last_unmoved || trouble > 0
-        || crate::uia::wants_vision(words)
-        || words.chars().count() > 28;
+        || (!text_fast && (crate::uia::wants_vision(words) || words.chars().count() > 28))
+        || words.chars().count() > 120;
     if need_main {
         return (false, prev_fast);
     }
@@ -4714,7 +4729,7 @@ fn route_fast_model(
     if same_task && prev_fast {
         return if steps < 3 { (true, false) } else { (false, true) };
     }
-    let simple_start = skip_image || (steps == 0 && words.chars().count() <= 20);
+    let simple_start = skip_image || text_fast || (steps == 0 && words.chars().count() <= 20);
     if simple_start {
         (true, head_fast == Some(false))
     } else {
@@ -4729,20 +4744,22 @@ mod fast_route_tests {
     #[test]
     fn simple_eco_turns_route_to_fast_and_escalate_cleanly() {
         // Fresh simple turn uses fast model without resetting an empty chain.
-        assert_eq!(route_fast_model(true, true, true, None, false, 0, false, false, false, false, false, false, 0, false, "点一下设置"), (true, false));
+        assert_eq!(route_fast_model(true, true, true, None, false, 0, false, false, false, false, false, false, 0, false, false, "点一下设置"), (true, false));
         // UIA-only follow-up on same task stays on fast model to preserve KV prefix cache.
-        assert_eq!(route_fast_model(true, true, true, Some(true), true, 1, false, false, false, false, false, false, 0, true, "点一下保存"), (true, false));
+        assert_eq!(route_fast_model(true, true, true, Some(true), true, 1, false, false, false, false, false, false, 0, true, false, "点一下保存"), (true, false));
+        // Clipboard / pure Q&A text_fast turns route to fast model even when containing "翻译" or >28 chars.
+        assert_eq!(route_fast_model(true, true, true, None, false, 0, false, false, false, false, false, false, 0, true, true, "把剪贴板里的这段英文技术说明翻译成通顺的中文并总结要点"), (true, false));
         // Escalation on unmoved click or sharp/look_closer resets the response chain before calling primary model.
-        assert_eq!(route_fast_model(true, true, true, Some(true), true, 1, false, true, false, false, false, false, 0, false, "点一下保存"), (false, true));
-        assert_eq!(route_fast_model(true, true, true, Some(true), true, 1, false, false, false, false, false, true, 0, false, "点一下保存"), (false, true));
+        assert_eq!(route_fast_model(true, true, true, Some(true), true, 1, false, true, false, false, false, false, 0, false, false, "点一下保存"), (false, true));
+        assert_eq!(route_fast_model(true, true, true, Some(true), true, 1, false, false, false, false, false, true, 0, false, false, "点一下保存"), (false, true));
         // Multi-step task (>= 3 steps) escalates cleanly back to primary model.
-        assert_eq!(route_fast_model(true, true, true, Some(true), true, 3, false, false, false, false, false, false, 0, false, "继续"), (false, true));
+        assert_eq!(route_fast_model(true, true, true, Some(true), true, 3, false, false, false, false, false, false, 0, false, false, "继续"), (false, true));
         // Once on primary model within the same task, stay on primary to keep KV cache.
-        assert_eq!(route_fast_model(true, true, true, Some(false), true, 1, false, false, false, false, false, false, 0, true, "确认"), (false, false));
+        assert_eq!(route_fast_model(true, true, true, Some(false), true, 1, false, false, false, false, false, false, 0, true, false, "确认"), (false, false));
         // New simple task after a primary-model previous task resets chain before switching to fast model.
-        assert_eq!(route_fast_model(true, true, true, Some(false), false, 0, false, false, false, false, false, false, 0, false, "关掉窗口"), (true, true));
+        assert_eq!(route_fast_model(true, true, true, Some(false), false, 0, false, false, false, false, false, false, 0, false, false, "关掉窗口"), (true, true));
         // Visual / drawing requests or disabled toggle always use primary model.
-        assert_eq!(route_fast_model(true, true, true, None, false, 0, false, false, false, false, false, false, 0, false, "圈出这个按钮"), (false, false));
-        assert_eq!(route_fast_model(true, false, true, None, false, 0, false, false, false, false, false, false, 0, true, "点一下设置"), (false, false));
+        assert_eq!(route_fast_model(true, true, true, None, false, 0, false, false, false, false, false, false, 0, false, false, "圈出这个按钮"), (false, false));
+        assert_eq!(route_fast_model(true, false, true, None, false, 0, false, false, false, false, false, false, 0, true, false, "点一下设置"), (false, false));
     }
 }

@@ -1,0 +1,33 @@
+{
+  "_comment": "Sona 本地离线语音热词纠偏表：左为常见谐音误识别，右为标准写法。保存后自动热重载，无需重启。",
+  "replacements": {
+    "显影 sonar desk": "Sona",
+    "显影桌面": "Sona",
+    "sonar desk": "Sona",
+    "sonadesk": "Sona",
+    "sona desk": "Sona",
+    "搜娜": "Sona",
+    "索娜": "Sona",
+    "苏娜": "Sona",
+    "sea hand": "SayHand",
+    "seahand": "SayHand",
+    "say hand": "SayHand",
+    "gbpt": "GPT",
+    "吉皮提": "GPT",
+    "差特gpt": "ChatGPT",
+    "茶特gpt": "ChatGPT",
+    "查特gpt": "ChatGPT",
+    "chat gpt": "ChatGPT",
+    "deep seek": "DeepSeek",
+    "迪普西克": "DeepSeek",
+    "扣代克斯": "Codex",
+    "克劳德": "Claude",
+    "杰米奈": "Gemini",
+    "给米奈": "Gemini",
+    "吉特哈布": "GitHub",
+    "基特哈布": "GitHub",
+    "git hub": "GitHub",
+    "vs code": "VS Code",
+    "威斯扣": "VS Code"
+  }
+}

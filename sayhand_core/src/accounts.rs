@@ -399,10 +399,17 @@ impl Accounts {
         let mic = mics.iter().find(|m| !mic.is_empty() && m.to_lowercase().contains(&mic.to_lowercase())).unwrap_or(mic);
         let tier = cfg.named(gpt(&cfg)).map(|p| p.tier).unwrap_or_default();
         // what was chosen stays in the settings; shown is the speed there really is, and why it is another one
-        let why = without_fast(&cfg).filter(|_| is_fast(&tier));
-        let mut speed = gives("speed", "speed", if is_fast(&tier) && why.is_none() { "fast" } else { "normal" }, [["normal", "normal"], ["fast", "quick"]]);
+        let eco = cfg.model.eco;
+        let why = if eco { Some("eco") } else { without_fast(&cfg).filter(|_| is_fast(&tier)) };
+        let mut speed = gives("speed", "speed", if !eco && is_fast(&tier) && why.is_none() { "fast" } else { "normal" }, [["normal", "normal"], ["fast", "quick"]]);
         speed["why"] = why.unwrap_or("").into();
-        let other = |id: &str, api: Api| gives(id, "speed", if cfg.pace_of(used_as(&cfg, api), api) == Pace::Fast { "fast" } else { "normal" }, [["normal", "normal"], ["fast", "quick"]]);
+        let other = |id: &str, api: Api| {
+            let mut row = gives(id, "speed", if !eco && cfg.pace_of(used_as(&cfg, api), api) == Pace::Fast { "fast" } else { "normal" }, [["normal", "normal"], ["fast", "quick"]]);
+            if eco {
+                row["why"] = "eco".into();
+            }
+            row
+        };
         let precise = |id: &str, api: Api| gives(id, "precise", if cfg.precise(used_as(&cfg, api), api) { "on" } else { "off" }, [["off", "off"], ["on", "on"]]);
         let rows = [
             speed,
@@ -767,7 +774,8 @@ mod tests {
         assert_eq!((&s["rows"][0]["id"], &s["rows"][1]["id"], &s["talk"]["mode"], &s["talk"]["name"]), (&json!("speed"), &json!("pointer"), &json!("key"), &json!("F8")));
         assert_eq!((&s["rows"][6]["id"], &s["rows"][6]["value"], &s["usage"]["calls"]), (&json!("eco"), &json!("off"), &json!(0)));
         a.set("eco", "on").unwrap();
-        assert_eq!((a.config().model.eco, &a.state(&[])["rows"][6]["value"]), (true, &json!("on")));
+        let eco_state = a.state(&[]);
+        assert_eq!((a.config().model.eco, &eco_state["rows"][6]["value"], &eco_state["rows"][0]["value"], &eco_state["rows"][0]["why"]), (true, &json!("on"), &json!("normal"), &json!("eco")));
         a.set("eco", "off").unwrap();
         assert!(!a.config().model.eco);
         assert_eq!((&s["services"], &s["service"]), (&json!([]), &json!({"work": "", "hear": ""})));

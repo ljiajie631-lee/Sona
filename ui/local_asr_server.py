@@ -22,6 +22,7 @@ import re
 import runpy
 import struct
 import threading
+import time
 import wave
 
 HERE = Path(__file__).resolve().parent
@@ -54,6 +55,64 @@ ADVERTISED_MODELS = (
 _VOICE_LOCK = threading.Lock()
 _VOICE_MOD = None
 _DECODE_LOCK = threading.Lock()
+_HOTWORDS_PATH = HERE / "asr_hotwords.json"
+_HOTWORDS_LOCK = threading.Lock()
+_HOTWORDS_CACHE: dict[str, object] = {"mtime": None, "rules": []}
+_WARMUP_STATE: dict[str, object] = {"warmed": False, "warmup_ms": None, "model": None}
+
+
+def _compile_hotword_rules(mapping: dict[str, str]) -> list[tuple[re.Pattern[str], str]]:
+    pairs = [
+        (str(k).strip(), str(v).strip())
+        for k, v in mapping.items()
+        if str(k).strip() and str(v).strip()
+    ]
+    pairs.sort(key=lambda kv: len(kv[0]), reverse=True)
+    rules: list[tuple[re.Pattern[str], str]] = []
+    for src, dst in pairs:
+        esc = re.escape(src)
+        if src.isascii():
+            pat = re.compile(rf"(?<![A-Za-z0-9]){esc}(?![A-Za-z0-9])", re.IGNORECASE)
+        else:
+            pat = re.compile(esc, re.IGNORECASE)
+        rules.append((pat, dst))
+    return rules
+
+
+def load_hotwords(path: Path | None = None) -> list[tuple[re.Pattern[str], str]]:
+    target = path or _HOTWORDS_PATH
+    try:
+        mtime = target.stat().st_mtime
+    except OSError:
+        return []
+    if path is not None:
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+            raw = data.get("replacements") if isinstance(data, dict) else {}
+            return _compile_hotword_rules(raw if isinstance(raw, dict) else {})
+        except Exception:
+            return []
+    with _HOTWORDS_LOCK:
+        if _HOTWORDS_CACHE["mtime"] == mtime:
+            return _HOTWORDS_CACHE["rules"]  # type: ignore[return-value]
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+            raw = data.get("replacements") if isinstance(data, dict) else {}
+            rules = _compile_hotword_rules(raw if isinstance(raw, dict) else {})
+        except Exception:
+            rules = []
+        _HOTWORDS_CACHE["mtime"] = mtime
+        _HOTWORDS_CACHE["rules"] = rules
+        return rules
+
+
+def apply_hotwords(text: str, path: Path | None = None) -> str:
+    if not text:
+        return ""
+    out = text
+    for pat, dst in load_hotwords(path):
+        out = pat.sub(dst, out)
+    return out
 
 
 def resolve_voice_path() -> Path:
@@ -94,11 +153,12 @@ def resolve_model_key(model_name: str | None) -> str:
 
 def clean_text(text: str) -> str:
     try:
-        return get_voice_module()["clean"](text)
+        cleaned = get_voice_module()["clean"](text)
     except Exception:
-        return re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", (text or "").strip()).strip(
+        cleaned = re.sub(r"(?<=[\u4e00-\u9fff])\s+(?=[\u4e00-\u9fff])", "", (text or "").strip()).strip(
             "，。！？、,.!? "
         )
+    return apply_hotwords(cleaned)
 
 
 def join_segments(segments: list[str], tail: str = "") -> str:
@@ -143,9 +203,26 @@ def float32_to_pcm16_bytes(samples) -> bytes:
 
 
 def warmup_offline_asr(model_name: str = "sonadesk-xasr-streaming") -> bool:
+    t0 = time.perf_counter()
     try:
         mod = get_voice_module()
-        mod["warmup"](resolve_model_key(model_name))
+        key = resolve_model_key(model_name)
+        mod["warmup"](key)
+        engine = mod["_get_engine"](key)
+        # Run a tiny dummy silence pass so ONNX Runtime threadpool & kernels are hot before first speech.
+        if engine and engine[0] == "xasr":
+            import numpy as np
+
+            with _DECODE_LOCK:
+                rec = engine[1]
+                stream = rec.create_stream()
+                stream.accept_waveform(16000, np.zeros(2400, dtype=np.float32))
+                stream.input_finished()
+                while rec.is_ready(stream):
+                    rec.decode_stream(stream)
+        _WARMUP_STATE["warmed"] = True
+        _WARMUP_STATE["warmup_ms"] = int((time.perf_counter() - t0) * 1000)
+        _WARMUP_STATE["model"] = key
         return True
     except Exception:
         return False
@@ -622,7 +699,17 @@ class LocalASRServer:
 
         try:
             if method == "GET" and path in ("/health", "/v1/health"):
-                resp = _http_response(200, "OK", {"status": "ok", "models": list(ADVERTISED_MODELS)})
+                resp = _http_response(
+                    200,
+                    "OK",
+                    {
+                        "status": "ok",
+                        "warmed": bool(_WARMUP_STATE["warmed"]),
+                        "warmup_ms": _WARMUP_STATE["warmup_ms"],
+                        "hotwords": len(load_hotwords()),
+                        "models": list(ADVERTISED_MODELS),
+                    },
+                )
             elif method == "GET" and path in ("/v1/models", "/models"):
                 resp = _http_response(
                     200,
