@@ -263,6 +263,15 @@ struct Call {
 /// Minimum newly arrived characters (excluding 1-char tail guard) before emitting a streaming `type_text` chunk.
 const STREAM_TYPE_MIN_CHARS: usize = 10;
 
+fn streaming_prefix(rest: &str) -> &str {
+    // The executor normalizes CRLF per chunk. Keep both characters in the guarded tail.
+    if let Some(prefix) = rest.strip_suffix("\r\n") {
+        return prefix;
+    }
+    let safe_end = rest.char_indices().last().map_or(0, |(idx, _)| idx);
+    &rest[..safe_end]
+}
+
 /// Puts the function calls of one answer together while they stream in.
 #[derive(Default)]
 pub struct Reader {
@@ -403,8 +412,7 @@ impl Reader {
                 && partial.is_char_boundary(c.typed_bytes)
             {
                 let rest = &partial[c.typed_bytes..];
-                let safe_end = rest.char_indices().last().map_or(0, |(idx, _)| idx);
-                let chunk = &rest[..safe_end];
+                let chunk = streaming_prefix(rest);
                 if chunk.chars().count() >= STREAM_TYPE_MIN_CHARS {
                     c.typed_bytes += chunk.len();
                     on(ModelEv::Call { action: Action::Type { text: chunk.into() }, call: c.id.clone(), target: None });
@@ -1828,6 +1836,15 @@ mod tests {
         assert_eq!(tf_tools, ["reply", "look_closer", "done"]);
         assert_eq!(tf_body["prompt_cache_key"], json!("sona:tf:gpt-6-luna"));
         assert!(tf_body["instructions"].as_str().unwrap().len() < 300);
+    }
+
+    #[test]
+    fn streaming_type_text_keeps_crlf_together() {
+        let partial = "你好12345678\r\n";
+        let chunk = streaming_prefix(partial);
+        assert!(chunk.chars().count() >= STREAM_TYPE_MIN_CHARS);
+        assert_eq!(chunk, "你好12345678");
+        assert_eq!(streaming_prefix("你好12345678\r\n后"), partial);
     }
 
     #[test]

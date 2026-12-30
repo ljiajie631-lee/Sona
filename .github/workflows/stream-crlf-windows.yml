@@ -1,0 +1,43 @@
+name: Stream CRLF Windows
+on:
+  push:
+    branches: [fix/stream-crlf]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - name: Install NASM
+        shell: pwsh
+        run: |
+          choco install nasm --no-progress -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          'C:\Program Files\NASM' >> $env:GITHUB_PATH
+      - name: Check both streaming tests
+        shell: bash
+        working-directory: sayhand_core
+        env:
+          CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
+          CARGO_PROFILE_TEST_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: |
+          set -eo pipefail
+          nasm -v
+          cargo test --locked --bin sayhand vision::tests::streaming_type_text \
+            --config 'profile.test.package."*".opt-level=0' \
+            -- --format pretty --color never --test-threads=1 | tr -d '\r' | tee results.txt
+          for test in keeps_crlf_together dispatches_chunks_before_done_without_duplication; do
+            grep -Fxq "test vision::tests::streaming_type_text_${test} ... ok" results.txt || {
+              echo "::error::Missing passing test streaming_type_text_${test}"
+              exit 1
+            }
+          done
