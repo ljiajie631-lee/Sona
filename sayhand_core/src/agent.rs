@@ -4519,7 +4519,7 @@ impl Agent {
                 if phrases::is_confirm(&u) {
                     return self.answer(true, CONFIRMED);
                 }
-                if phrases::is_refusal(&u) {
+                if phrases::declines_confirmation(&u) {
                     self.answer(false, "the user refused");
                     self.task.ends();
                     return;

@@ -28,8 +28,6 @@ const THROUGH: Duration = Duration::from_secs(4);
 const NOTHING_SAID: Duration = Duration::from_secs(12);
 /// Something is as loud as a voice, but no words come of it.
 const ONLY_NOISE: Duration = Duration::from_secs(25);
-/// A refusal is short. "不要发给他，发给小王" is not one, although it begins like it.
-const REFUSAL: usize = 6;
 
 /// One press of the key, or one typed line, until the words are passed on. They are passed on in the order in which they were begun.
 pub(super) struct Talk {
@@ -309,7 +307,10 @@ impl Agent {
         let sound = sound(id);
         self.last_voice = since;
         self.log.ev("talk", json!({"id": id}));
-        let (tx, ledger, log, again) = (self.tx.clone(), self.ledger.clone(), self.log.clone(), self.unwritten.take());
+        // A silent press must never replay an older answer to a pending question.
+        let answering = self.confirm.is_some();
+        let again = self.unwritten.take().filter(|_| !answering);
+        let (tx, ledger, log) = (self.tx.clone(), self.ledger.clone(), self.log.clone());
         let key = keys::pretty(&self.cfg.hotkeys.talk);
         tokio::spawn(async move {
             let (words, left) = match sound.await {
@@ -326,6 +327,7 @@ impl Agent {
                         Some(sound) => match transcriber.write_down(&sound, &ledger, &log).await {
                             Ok(t) if t.is_empty() => (Err(ui::t("未识别出文字", "No words recognized").into()), None),
                             Ok(t) => (Ok(t), None),
+                            Err(e) if answering => (Err(ui::t(format!("转写失败：{e}，请重新回答"), format!("Transcription failed: {e}. Please answer again."))), None),
                             Err(e) => (Err(ui::t(format!("转写失败：{e}\n  录音已保留，短按 {key} 重试"), format!("Could not write it down: {e}\n  The recording is kept. Tap {key} to try again"))), Some(sound)),
                         },
                     }
@@ -360,12 +362,11 @@ impl Agent {
     /// What the user has said so far belongs to the task at once: whoever is at work hears of it with the next question, and if nobody is,
     /// what is clear can begin.
     fn follow(&mut self) {
-        // what answers a question is no new wish: see `alone`
+        // what answers a question is no new wish: see `on_said`
         if self.session.is_none() || self.confirm.is_some() {
             return;
         }
-        // In Eco, wait for the complete utterance. Stop and confirmation still have
-        // their own paths in stops_while_talking / alone.
+        // In Eco, wait for the complete utterance. Stop still has its own path in stops_while_talking.
         if self.cfg.model.eco { return; }
         let (paused, idle) = (self.paused.map(|(t, _)| t), self.acting.is_none());
         let Some(t) = self.talks.front_mut().filter(|t| t.words.is_none() && t.stop.is_none()) else { return };
@@ -437,31 +438,18 @@ impl Agent {
         self.stop_task(SAID_STOP);
     }
 
-    /// Nor to answer a question or to say that it is over: words that stand alone count after the same short pause as with a microphone that is
-    /// always open.
+    /// A partial transcript can end a normal task, but cannot answer a question.
+    /// Wait for the complete utterance in on_said, even across long pauses.
     pub(super) fn alone(&mut self, now: Instant) {
+        if self.confirm.is_some() {
+            return;
+        }
         let teaching = self.teaching();
         let Some(t) = self.talks.front_mut().filter(|t| t.held.is_some() && !t.more && t.stop.is_none() && now.saturating_duration_since(t.ended) >= PHRASE_SETTLED) else { return };
         let Some(new) = rest(&t.so_far, &t.passed).filter(|n| n.contains(char::is_alphanumeric)).map(String::from) else { return };
-        let Some(c) = &self.confirm else {
-            if phrases::is_finished(&new) && self.acting.is_none() && !teaching {
-                t.passed = t.so_far.clone();
-                self.stop_task("用户结束");
-            }
-            return;
-        };
-        // it came up while the user was talking about something else
-        if t.ended < c.since {
-            return;
-        }
-        let letters = new.chars().filter(|c| c.is_alphanumeric()).count();
-        if phrases::is_confirm(&new) {
+        if phrases::is_finished(&new) && self.acting.is_none() && !teaching {
             t.passed = t.so_far.clone();
-            self.answer(true, CONFIRMED);
-        } else if phrases::is_refusal(&new) && letters <= REFUSAL {
-            t.passed = t.so_far.clone();
-            self.answer(false, "the user refused");
-            self.task.ends();
+            self.stop_task("用户结束");
         }
     }
 
@@ -527,7 +515,7 @@ impl Agent {
     }
 
     pub(super) fn on_written(&mut self, id: u64, words: Result<String, String>, left: Unwritten) {
-        if left.is_some() {
+        if left.is_some() && self.confirm.is_none() {
             self.unwritten = left;
         }
         // stopped in the meantime
@@ -645,7 +633,7 @@ impl Agent {
                 return;
             }
             let yes = phrases::is_confirm(words);
-            let no = phrases::is_refusal(words) && words.chars().filter(|c| c.is_alphanumeric()).count() <= REFUSAL;
+            let no = phrases::declines_confirmation(words);
             if !yes && !no {
                 return;
             }

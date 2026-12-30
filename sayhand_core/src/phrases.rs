@@ -21,6 +21,23 @@ pub fn is_confirm(utterance: &str) -> bool {
     })
 }
 
+/// A pending question needs a whole answer. The broader calls_off heuristic
+/// also matches unrelated phrases such as "雨停了" and "特别好".
+pub fn declines_confirmation(utterance: &str) -> bool {
+    let c = clean(utterance);
+    if matches!(c.as_str(), "no" | "nope" | "cancel" | "cancelit" | "cancelthat" | "dont" | "dontsendit" | "donotconfirm" | "dontconfirm") || is_stop(utterance) {
+        return true;
+    }
+    let c = c.strip_prefix("请").unwrap_or(&c).trim_end_matches(['吧', '啊']);
+    if c == "算了" { return true; }
+    let c = c.strip_suffix('了').unwrap_or(c);
+    let c = c.strip_prefix("算了").filter(|s| !s.is_empty()).unwrap_or(c);
+    matches!(c, "不确认" | "我不确认" | "取消" | "取消操作" | "取消确认" | "取消执行" | "不行" | "先不" | "不发" | "不删" | "不执行")
+        || ["别", "不要", "不用", "先别", "先不要", "先不用"].iter().any(|prefix| {
+            c.strip_prefix(prefix).is_some_and(|rest| matches!(rest, "" | "确认" | "执行" | "操作" | "发" | "发送" | "删" | "删除" | "提交" | "继续"))
+        })
+}
+
 pub fn is_refusal(utterance: &str) -> bool {
     let c = clean(utterance);
     ["不确认", "别", "不要", "不用", "取消", "算了", "不行", "先不", "不发", "不删", "停"].iter().any(|p| c.contains(p)) || words(utterance).iter().any(|w| ["no", "nope", "not", "dont", "cancel", "stop"].contains(&w.as_str()))
@@ -107,6 +124,16 @@ mod tests {
         }
         for s in ["写上刚才那条的编号，然后关掉", "这条跟刚才那条是一回事。回一句重复了，写上刚才那条的编号，然后关掉。", "write that number here and close it"] {
             assert!(!is_short(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn explicit_refusal_only() {
+        for s in ["不要", "取消。", "不确认", "算了吧", "算了，不要发", "请取消操作", "先别执行", "No.", "Don't send it"] {
+            assert!(declines_confirmation(s), "{s}");
+        }
+        for s in ["特别好", "雨停了", "不用谢", "不要紧", "别人的", "不要取消", "取消了吗", "no rain", "not bad", ""] {
+            assert!(!declines_confirmation(s), "{s}");
         }
     }
 

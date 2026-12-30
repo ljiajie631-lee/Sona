@@ -224,6 +224,34 @@ async fn sentences_keep_their_order() {
 }
 
 #[tokio::test]
+async fn pending_voice_waits_for_a_complete_explicit_answer() {
+    for (answer, yes) in [("确认。", true), ("取消。", false)] {
+        let mut r = held(if yes { "pending-yes" } else { "pending-no" }, None);
+        r.type_in("显示示例");
+        let id = r.flight();
+        r.reply(id, Action::AskConfirm { what: "显示示例".into() });
+        r.silence(65000);
+        let silent = r.press();
+        r.a.on(Ev::Written(silent, Err("没有听到说话".into()), Some(Arc::new(vec![0; 100]))));
+        assert!(r.a.unwritten.is_none());
+        assert!(r.a.confirm.is_some());
+        for (partial, full) in [("确认", "确认一下天气"), ("不要", "不要紧"), ("雨停了", "雨停了"), ("特别好", "特别好")] {
+            let talk = r.press();
+            r.so_far(talk, partial);
+            r.a.alone(Instant::now() + Duration::from_secs(2));
+            assert!(r.a.confirm.is_some(), "partial: {partial}");
+            r.written_down(talk, Ok(full));
+            assert!(r.a.confirm.is_some() && r.whys().is_empty(), "{full}");
+        }
+        let talk = r.press();
+        r.written_down(talk, Ok(answer));
+        assert!(r.a.confirm.is_none());
+        assert_eq!(r.whys(), if yes { vec!["confirmed"] } else { vec![] });
+        assert_eq!(r.written().matches("confirm_answer").count(), 1);
+    }
+}
+
+#[tokio::test]
 async fn a_risky_step_waits_for_a_yes() {
     let ask = |r: &mut Rig| {
         r.type_in("把这封信发出去");
