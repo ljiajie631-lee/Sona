@@ -416,3 +416,27 @@ async fn continuity_enters_fresh_and_incremental_prompts() {
     assert!(r.a.preferences_news(&known).contains("Discard"));
     assert!(r.a.preferences_text().is_empty());
 }
+
+#[tokio::test]
+async fn continuity_feedback_survives_reload_and_respects_pause() {
+    let mut r = rig("continuity-feedback");
+    let m = with_memory(&mut r);
+    r.a.checkpoint_request("以后幻灯片用蓝色背景");
+    r.a.checkpoint_request("帮我制作毕业答辩演示文稿");
+    for id in 0..3 {
+        let mut s = Step::plain(id, "click(10,10)", "", "done");
+        s.point = Some((10,10));
+        s.private = id == 2;
+        s.unmoved = true;
+        r.a.task.steps.push(s);
+    }
+    r.a.finish_checkpoint(&r.a.task, true);
+    let db = Memory::at(&r.dir.join("kept"), 7);
+    let c = db.recall("继续");
+    assert!(c.contains("蓝色背景") && c.contains("repeatedly") && c.contains("Interrupted"));
+    assert!(c.contains("\"missed\":2") && !c.contains("click(10"));
+    m.panel("mode", 1, "").unwrap();
+    r.a.checkpoint_request("帮我制作毕业答辩演示文稿");
+    assert!(r.a.task.workspace.is_none());
+    assert!(!db.recall("继续").contains("repeatedly"));
+}

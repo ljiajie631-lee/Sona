@@ -1224,22 +1224,25 @@ function vaultPage() {
     return el("section", { style: "padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere" },
       hint([active ? "● 当前任务" : e.task ? "任务" : "长期记忆", e.source, e.updated].join(" · ")),
       el("div", { style: "margin:5px 0;font-size:15px;user-select:text" }, e.text),
+      e.evidence && (e.evidence.changed + e.evidence.missed + e.evidence.failed > 0) && hint(
+        "点击后画面变化 " + e.evidence.changed + " · 无变化 " + e.evidence.missed + " · 失败或跳过 " + e.evidence.failed +
+        (e.evidence.missed >= 2 && e.evidence.missed >= e.evidence.changed ? " · 下次先核对目标" : e.evidence.failed >= 2 ? " · 下次检查操作条件" : "")),
       e.events.length > 0 && el("details", { open: active }, el("summary", {}, "最近进度 · " + e.events.length),
         [...e.events].reverse().map(x => hint(x.at + " · " + ({ Request:"请求", Ended:"结束", Progress:"手记", Interrupted:"中断" })[x.phase] + (x.steps ? " · " + x.steps + " 步" : "") + " · " + x.detail))),
       row(e.task && button(active ? "暂停记录" : "设为当前", () => vaultSend("select", active ? 0 : e.id)),
         button("修订", () => edit(e.text, e.id)), e.events.length > 0 && remove("清进度", "reset", e.id), remove("删除", "delete", e.id)));
   };
   return el("div", { class: "lines" },
-    row(button("刷新", () => vaultSend("list")), button(importing ? "关闭预览" : "预览 Codex 摘要", () => {
+    row(button(vaultData.manual ? "开启自动学习" : "自动学习中 · 暂停", () => vaultSend("mode", vaultData.manual ? 0 : 1)), button("刷新", () => vaultSend("list")), button(importing ? "关闭预览" : "预览 Codex 摘要", () => {
       if (importing) { importing = false; candidates = []; draw(true); } else vaultSend("preview");
     })),
-    hint("本机加密。长期记忆和当前任务会随请求发给所选模型。新建即启用，持续记录最近 6 条请求、状态或手记，重启后仍生效。请勿填写敏感信息。"),
+    hint("本机加密。相关偏好与当前任务会发给所选模型。自动模式识别偏好和任务，保留最近 6 条进度，统计操作反馈。请勿输入敏感信息。"),
     el("div", { class: "line" }, input),
     editing ? row(button("保存修订", () => send("edit")), button("取消", () => edit("")))
       : row(button("记住", () => send("note")), button("新建任务", () => send("task")), vaultData.active && button("补充进度", () => vaultSend("progress", vaultData.active, draft))),
     importing && [hint("仅预览，逐条核对后导入。可先选取修改，再点记住。共 " + candidates.length + " 条"),
       candidates.map(s => el("div", { class: "hist-row" }, el("div", { style:"flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px" }, s), button("选取", () => edit(s)), button("导入", () => vaultSend("codex", 0, s))))],
-    entries.length ? entries.map(card) : hint("还没有条目。新建任务后，可说“继续当前任务，先告诉我上次到哪了”。"),
+    entries.length ? entries.map(card) : hint("还没有条目。开启自动学习后，试试说“帮我制作毕业答辩幻灯片”。"),
     entries.length > 0 && row(remove("清空本页记录", "erase", 0)));
 }
 function move(to) {

@@ -31,6 +31,7 @@ const NOTE: usize = 40;
 
 pub(super) struct Kept {
     memory: Option<Memory>,
+    query: Option<(u64, String)>,
     background: String,
     preferences: Arc<str>,
     /// The file they were read from, as it was then.
@@ -53,7 +54,7 @@ impl Kept {
             m.drop_old(Local::now().date_naive());
             cleared = m.cleared();
         }
-        Self { memory, background: String::new(), preferences: "".into(), stamp: None, cleared, wish: Cell::new(None), done: Cell::new((0, 0)), busy: Default::default(), leaving: false }
+        Self { memory, query: None, background: String::new(), preferences: "".into(), stamp: None, cleared, wish: Cell::new(None), done: Cell::new((0, 0)), busy: Default::default(), leaving: false }
     }
 
     // Exact local commands contain neither a lasting preference nor a need for a model summary.
@@ -253,6 +254,7 @@ impl Clerk {
 impl Agent {
     pub(super) fn checkpoint_request(&mut self, words: &str) {
         let Some(m) = self.kept.memory.as_ref().filter(|_| !self.practice) else {return};
+        self.kept.query = Some((self.task.id, words.chars().take(500).collect()));
         self.task.workspace = m.checkpoint(None, memory::continuity::Phase::Request, words, 0)
             .unwrap_or_else(|_| { ui::note("任务进度保存失败"); None })
             .map(|id| (id, self.task.steps.len()));
@@ -268,14 +270,24 @@ impl Agent {
         } else {
             (Phase::Ended, "本轮已结束，结果需复核")
         };
-        if m.checkpoint(Some(id), phase, text, steps).is_err() { ui::note("任务进度保存失败") }
+        let mut evidence = memory::continuity::Evidence::default();
+        for step in t.steps.iter().skip(start).filter(|s| !s.mark && !s.private && s.theirs.is_none()) {
+            if step.result.starts_with("failed:") || step.result.starts_with("skipped,") {
+                evidence.failed += 1;
+            } else if step.result.starts_with(DONE) && step.point.is_some() && ["click(", "double_click(", "right_click("].iter().any(|k| step.text.starts_with(k)) {
+                if step.unmoved { evidence.missed += 1 } else { evidence.changed += 1 }
+            }
+        }
+        if m.record_turn(Some(id), phase, text, steps, &evidence).is_err() { ui::note("任务进度保存失败") }
     }
 
     /// Before anything is asked: the user may have changed or cleared something in the meantime.
     pub(super) fn look_up_what_is_kept(&mut self) {
         let Some(m) = &self.kept.memory else { return };
         if !self.practice {
-            self.kept.background = m.background();
+            let query = self.kept.query.as_ref().filter(|(id, _)| *id == self.task.id)
+                .map_or(self.task.heard.as_str(), |(_, q)| q.as_str());
+            self.kept.background = m.recall(query);
         }
         let stamp = m.stamp();
         if stamp != self.kept.stamp {
