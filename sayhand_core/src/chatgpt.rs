@@ -32,11 +32,11 @@ const SCOPES: &str = "openid profile email offline_access resource.invoke chatgp
 /// Stands in for our id until the first sign-in has given us one.
 const NEWCOMER: &str = "dynamic_agent_client";
 /// Shown in the browser and in ChatGPT's settings. OpenAI asks for the real name of the program, always the same one.
-const APP: &str = env!("CARGO_PKG_NAME");
+const APP: &str = "Sona";
 const BACK: &str = "/auth/callback";
 /// Where the user sees how much of the plan is used, and sets a limit for this program.
 pub const USAGE: &str = "https://chatgpt.com/settings/usage";
-const LOGIN: &str = concat!("请运行 ", env!("CARGO_PKG_NAME"), " login");
+const LOGIN: &str = "请运行 Sona login";
 /// Renew in the background when less than this is left, and wait for the new token when less than the second one is.
 const SOON: i64 = 600;
 const LAST: i64 = 30;
@@ -98,7 +98,7 @@ struct Store(PathBuf);
 impl Store {
     fn usual() -> Result<Self> {
         let home = std::env::var_os("USERPROFILE").context("缺少 USERPROFILE")?;
-        Ok(Self(PathBuf::from(home).join(concat!(".", env!("CARGO_PKG_NAME"))).join("chatgpt.dat")))
+        Ok(Self(PathBuf::from(home).join(".sona").join("chatgpt.dat")))
     }
 
     fn load(&self) -> Result<Option<Saved>> {
@@ -888,9 +888,11 @@ pub mod tests {
         let first = q(&s);
         // the example from RFC 7636
         assert_eq!(first["code_challenge"], "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
-        assert_eq!((first["client_id"].as_str(), first["agent_name_hint"].as_str()), (NEWCOMER, APP));
+        assert_eq!((first["client_id"].as_str(), first["agent_name_hint"].as_str()), (NEWCOMER, "Sona"));
         assert_eq!((first["ext_agent_host_id"].as_str(), first["redirect_uri"].as_str()), (s.host.as_str(), "http://127.0.0.1:5000/auth/callback"));
         assert!(first["scope"].contains(DIRECT) && !APP.to_lowercase().contains("openai"));
+        let store_path = Store::usual().unwrap().0;
+        assert!(store_path.ends_with(std::path::Path::new(".sona").join("chatgpt.dat")), "{store_path:?}");
         s.client = "oaiapp_1".into();
         let second = q(&s);
         assert!(second["client_id"] == "oaiapp_1" && !second.contains_key("agent_name_hint") && second["prompt"] == "consent");
