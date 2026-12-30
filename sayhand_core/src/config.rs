@@ -118,7 +118,35 @@ impl Lang {
     }
 }
 
-section!(App { language: Language = Language::Auto, proxy: String = String::new() });
+/// UI visual theme mode: follows Windows light/dark theme by default.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    #[default]
+    Auto,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+
+    pub fn is_dark(self) -> bool {
+        match self {
+            Self::Auto => crate::ui::windows_dark_mode(),
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+}
+
+section!(App { language: Language = Language::Auto, proxy: String = String::new(), theme: Theme = Theme::Auto, idle_opacity: u32 = 100, auto_hide: bool = true, fullscreen_hide: bool = true });
 section!(Memory { keep_days: u32 = 7 });
 section!(Hotkeys { toggle: String = "ctrl+alt+shift+f9".into(), confirm: String = "ctrl+alt+shift+enter".into(), talk: String = "f8".into() });
 section!(Audio { microphone: String = String::new() });
@@ -437,6 +465,8 @@ pub struct Config {
     pub screen: Screen,
     pub session: Session,
     pub log: Log,
+    /// Optional 0-token local command macros: trigger phrase -> list of safe local commands.
+    pub macros: BTreeMap<String, Vec<String>>,
     /// What is in the user's file and not as the program is delivered, for the log.
     #[serde(skip)]
     own: serde_json::Map<String, serde_json::Value>,
@@ -891,6 +921,9 @@ impl Config {
         }
         if self.model.max_parallel == 0 {
             return Err("[model] max_parallel 至少为 1".into());
+        }
+        if !(40..=100).contains(&self.app.idle_opacity) {
+            return Err(format!("[app] idle_opacity 取值范围为 40–100，当前为 {}", self.app.idle_opacity));
         }
         let k = &self.hotkeys;
         for (name, combo) in [("toggle", &k.toggle), ("confirm", &k.confirm)] {

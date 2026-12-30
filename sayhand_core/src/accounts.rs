@@ -299,6 +299,12 @@ fn chosen(id: &str, value: &str, cfg: &Config) -> Option<Lines> {
             line(&format!("provider.{}", gpt(cfg)), "model", m.trim())
         }
         ("lang", "zh" | "en") => line("app", "language", value),
+        ("theme", "auto" | "light" | "dark") => line("app", "theme", value),
+        ("auto_hide", "on" | "off") => vec![("app".into(), "auto_hide", (value == "on").to_string())],
+        ("fullscreen_hide", "on" | "off") => vec![("app".into(), "fullscreen_hide", (value == "on").to_string())],
+        ("idle_opacity", v) if v.parse::<u32>().is_ok_and(|n| (40..=100).contains(&n)) => {
+            vec![("app".into(), "idle_opacity", v.parse::<u32>().unwrap().to_string())]
+        }
         ("mic", _) => line("audio", "microphone", value),
         ("mode", "key" | "open") => vec![("hear".into(), "always", (value == "open").to_string())],
         ("key", _) if keys::to_hold(value).is_some() => line("hotkeys", "talk", value),
@@ -363,6 +369,17 @@ impl Accounts {
         }
     }
 
+    pub fn apply_appearance(&self) {
+        let cfg = self.config();
+        crate::ui::set_appearance(crate::ui::Appearance {
+            dark: cfg.app.theme.is_dark(),
+            idle_opacity: cfg.app.idle_opacity,
+            auto_hide: cfg.app.auto_hide,
+            fullscreen_hide: cfg.app.fullscreen_hide,
+        });
+        crate::ui::front(crate::ui::Front::Appearance);
+    }
+
     pub fn lang(&self) -> Lang {
         self.config().lang()
     }
@@ -422,6 +439,8 @@ impl Accounts {
             gives("local_commands", "local_commands", if cfg.model.local_commands { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
             gives("uia", "uia", if cfg.model.uia { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
             gives("fast_route", "fast_route", if cfg.model.fast_route { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
+            gives("auto_hide", "auto_hide", if cfg.app.auto_hide { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
+            gives("fullscreen_hide", "fullscreen_hide", if cfg.app.fullscreen_hide { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
         ];
         let key = |name: &str| cfg.named(name).ok().and_then(|p| cfg.key(&p.key_env).ok()).map(|k| json!({"tail": k.tail()}));
         let service = |s: &Service| {
@@ -433,10 +452,18 @@ impl Accounts {
         let own = |side: Side, on: bool| own(&cfg, side, "").filter(|_| on).map_or(String::new(), |s| s.id);
         let usage = crate::ledger::summarize_today(&std::path::Path::new(&cfg.log.dir).join("costs.jsonl")).to_json();
         let gpt_model = cfg.named(gpt(&cfg)).map(|p| p.model).unwrap_or_default();
+        let history: Vec<Value> = Self::memory()
+            .map(|m| m.recent_entries(12).into_iter().map(|(at, text)| json!({"at": at, "text": text})).collect())
+            .unwrap_or_default();
         json!({
             "work": if has.has(Side::Work, hand) { hand.name() } else { "" },
             "hear": hears.map_or("", Who::name),
             "gpt_model": gpt_model,
+            "theme": cfg.app.theme.name(),
+            "dark": cfg.app.theme.is_dark(),
+            "idle_opacity": cfg.app.idle_opacity,
+            "hotwords": crate::ui::hotwords_path().is_some(),
+            "history": history,
             "services": cfg.services().iter().map(service).collect::<Vec<_>>(),
             "service": {"work": own(Side::Work, hand == Who::Custom), "hear": own(Side::Hear, hears == Some(Who::Custom))},
             "acc": {"plan": chatgpt::mail().map(|m| json!({"mail": m})), "api": key(OPENAI), "deepseek": key(DEEPSEEK)},
@@ -737,8 +764,9 @@ mod tests {
         for (id, value) in [("hear", "plan"), ("work", "x"), ("speed", "\"\nkey = 1"), ("gpt-model", ""), ("gpt-model", "a\nb"), ("log.dir", "x"), ("lang", "fr"), ("key", "a"), ("key", "ctrl"), ("mode", "")] {
             assert!(chosen(id, value, &new).is_none(), "{id} {value}");
         }
-        let c = press(&[("gpt-model", "gpt-6-luna"), ("fast_route", "off")]);
-        assert_eq!((c.provider.model.as_str(), c.model.fast_route), ("gpt-6-luna", false));
+        let c = press(&[("gpt-model", "gpt-6-luna"), ("fast_route", "off"), ("theme", "dark"), ("auto_hide", "off"), ("fullscreen_hide", "off"), ("idle_opacity", "65")]);
+        assert_eq!((c.provider.model.as_str(), c.model.fast_route, c.app.theme.name(), c.app.auto_hide, c.app.fullscreen_hide, c.app.idle_opacity), ("gpt-6-luna", false, "dark", false, false, 65));
+        assert!(chosen("idle_opacity", "10", &new).is_none() && chosen("theme", "neon", &new).is_none());
     }
 
     #[test]

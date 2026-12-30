@@ -7,7 +7,19 @@
 <!-- The inside of the settings window. src/settings_window.rs puts the pictures in and shows it; nothing here is loaded from the network.
      The page keeps no settings: it draws what the program tells it (state) and sends back what was pressed (tell). -->
 <style>
-:root{--bg:#faf9f6;--ink:#24211e;--sub:#7a736a;--line:rgba(36,33,30,.085);--soft:#f0eee9;--over:#e8e5de;--down:#dfdbd2;--btn:#282522;--thumb:#ffffff;--bad:#b3261e;--out:cubic-bezier(.22,.9,.28,1);--spring:cubic-bezier(.3,1.35,.45,1)}
+:root{--bg:#faf9f6;--ink:#24211e;--sub:#7a736a;--line:rgba(36,33,30,.085);--soft:#f0eee9;--over:#e8e5de;--down:#dfdbd2;--btn:#282522;--btn-ink:#faf9f6;--thumb:#ffffff;--pop:#ffffff;--kbd:#ffffff;--bad:#b3261e;--out:cubic-bezier(.22,.9,.28,1);--spring:cubic-bezier(.3,1.35,.45,1)}
+html[data-theme="dark"]{--bg:#1b1917;--ink:#f2eee7;--sub:#a39b91;--line:rgba(242,238,231,.095);--soft:#262320;--over:#302c28;--down:#3a3530;--btn:#ebe5dc;--btn-ink:#1b1917;--thumb:#38332e;--pop:#262320;--kbd:#302c28;--bad:#f28b82}
+html[data-theme="dark"] .size-track{background:#34302b}
+html[data-theme="dark"] .pop,html[data-theme="dark"] .pop.loc-pop,html[data-theme="dark"] .tip{background:var(--pop);box-shadow:0 0 0 .5px rgba(242,238,231,.14),0 18px 46px rgba(0,0,0,.55)}
+html[data-theme="dark"] .thumb{box-shadow:0 1.5px 6px rgba(0,0,0,.4),0 0 0 .5px rgba(242,238,231,.1)}
+html[data-theme="dark"] .keys kbd{background:var(--kbd);box-shadow:0 0 0 1px rgba(242,238,231,.14),0 1.5px 0 rgba(0,0,0,.45)}
+html[data-theme="dark"] .go:hover{background:#f7f2ea}
+html[data-theme="dark"] .go:active{background:#ded7cc}
+html[data-theme="dark"] .tick path{stroke:#f2eee7}
+html[data-theme="dark"] .mcard .mtop svg path,html[data-theme="dark"] .row svg path{stroke:#a39b91}
+html[data-theme="dark"] .loc-pick[aria-expanded=true]{background:var(--pop);border-color:rgba(242,238,231,.18)}
+html[data-theme="dark"] .hist-run{background:var(--over);color:var(--ink)}
+html[data-theme="dark"] .hist-run:hover{background:var(--down)}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;overflow:hidden;background:var(--bg)}
 body{font-family:"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif;font-size:15px;line-height:1.6;color:var(--ink);user-select:none;cursor:default}
@@ -72,10 +84,21 @@ main.back>:not(header){--from:-18px}
 .rows.many{margin:0 -14px;padding:0 14px;border-top:0;background:linear-gradient(var(--line) 0 0) 14px 0/calc(100% - 28px) 1px no-repeat;overflow:hidden auto;flex:0 1 auto;min-height:56px;scrollbar-width:thin;scrollbar-color:#d4d0c8 transparent}
 .row{position:relative;display:flex;align-items:center;gap:14px;width:100%;min-height:56px;padding:6px 0;border-bottom:1px solid var(--line);font-size:15px}
 .row>*{position:relative}
-.rows.close .row{min-height:46px;padding:3px 0}
-.close .seg{height:34px}
-.close .thumb{height:28px}
-.close .seg:active .thumb{height:26px}
+.rows.close .row{min-height:43px;padding:2px 0}
+.close .seg{height:33px}
+.close .thumb{height:27px}
+.close .seg:active .thumb{height:25px}
+.op-wrap{display:flex;align-items:center;gap:10px}
+.op-wrap .size-track{width:108px}
+.op-wrap output{min-width:36px;text-align:right;font-size:13.5px;color:var(--sub);font-variant-numeric:tabular-nums}
+.hist-row{display:flex;align-items:center;gap:10px;min-height:52px;padding:7px 0;border-bottom:1px solid var(--line)}
+.hist-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.hist-info b{font-weight:400;font-size:14.5px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hist-info small{font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums}
+.hist-run{flex:none;height:30px;padding:0 12px;border-radius:9px;background:var(--soft);font-size:13px;color:var(--ink);transition:background .15s,transform .12s}
+.hist-run:hover{background:var(--over)}
+.hist-run:active{transform:scale(.95)}
+.hist-empty{margin:36px 0;text-align:center;font-size:14px;color:var(--sub)}
 .usage-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;margin-top:8px;padding:6px 10px;border-radius:10px;font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums;transition:background .15s,color .15s;flex:none}
 .eco-link,.eco-head{display:flex;align-items:center;gap:6px}
 .eco-link{min-height:34px}
@@ -140,7 +163,7 @@ button.row:focus-visible::before,.who>button:first-child:focus-visible::before{o
 .seg button[aria-pressed=true]{color:var(--ink);font-weight:500}
 .thumb{position:absolute;top:3px;left:3px;width:var(--c);height:36px;border-radius:9px;background:var(--thumb);box-shadow:0 1.5px 5px rgba(32,28,24,.11),0 0 0 .5px rgba(36,33,30,.07);transition:transform .34s var(--spring)}
 .seg:active .thumb{height:34px;top:4px}
-.go{width:100%;min-height:52px;border-radius:14px;background:var(--btn);color:#faf9f6;font-size:15.5px;text-align:center;transition:background .2s,transform .12s;flex:none}
+.go{width:100%;min-height:52px;border-radius:14px;background:var(--btn);color:var(--btn-ink);font-size:15.5px;text-align:center;transition:background .2s,transform .12s;flex:none}
 .go:hover{background:#3c3732}
 .go:active{transform:scale(.975);background:#1c1917}
 .go:disabled{background:var(--soft);color:var(--sub);transform:none}
@@ -172,6 +195,7 @@ input::-ms-reveal{display:none}
 .bars i{width:3px;height:100%;border-radius:2px;background:var(--ink);transform:scaleY(.18);opacity:.22;transition:transform .1s,opacity .1s}
 .seg.wide{grid-auto-columns:1fr;width:100%;margin-top:20px;flex:none}
 .seg.wide .thumb{width:calc((100% - 6px)/var(--n))}
+.seg.theme-seg{--c:68px}
 
 .cards{display:grid;grid-template-columns:1fr 1fr;gap:12px;flex:none}
 .card{position:relative;height:122px;padding:13px 16px 14px;border:1.5px solid transparent;border-radius:18px;background:var(--soft);display:flex;flex-direction:column;min-width:0;transition:background .25s,transform .14s}
@@ -303,9 +327,13 @@ button.row:active kbd,.keys.new kbd{transform:translateY(1.5px);box-shadow:0 0 0
 const NAMES = { deepseek: "DeepSeek", api: "OpenAI", gpt: "GPT" };
 const WORDS = {
   zh: {
-    efficiency: "省流与用量", local_commands: "本地快捷指令", "about-local_commands": "省流模式下，输入或按键说出完整短指令，如“打开记事本”“音量调到30%”。命中时不请求操作模型。持续聆听及自定义偏好另行处理。",
+    efficiency: "省流与用量", local_commands: "本地快捷指令", "about-local_commands": "省流模式下，输入或按键说出完整短指令，如“打开记事本”“音量调到30%”“百度一下…”，也支持 settings.toml 中的 [macros] 快捷宏。命中时不请求操作模型。",
     uia: "控件识别", "about-uia": "省流模式下，简单操作优先发送前台控件名与坐标。遇到图片、标注或不确定的控件时发送截图。",
     fast_route: "快慢双模型", "about-fast_route": "省流模式下，简单操作自动路由到轻量的 gpt-6-luna；遇到复杂界面、放大核对或重试时自动切回主模型。仅 OpenAI / ChatGPT 订阅生效。",
+    appearance: "外观与浮窗", theme: "外观主题", "theme-auto": "跟随系统", "theme-light": "浅色", "theme-dark": "深色",
+    idleOpacity: "待机透明度", auto_hide: "空闲贴边半隐藏", "about-auto_hide": "完全空闲约 24 秒且鼠标远离时，将顶栏图标轻贴边缘收起，鼠标靠近即刻弹出。",
+    fullscreen_hide: "全屏自动隐身", "about-fullscreen_hide": "看全屏视频、PPT 演示或全屏游戏时自动隐藏浮窗，退出全屏或呼出语音时恢复。",
+    prefsTab: "自定义指令", historyTab: "最近记录", rerun: "重跑", noHistory: "暂无近期任务记录", editHotwords: "编辑本地语音热词表",
     locator: "独立定位模型", locHelp: "主模型规划点击位置，定位模型只接收目标描述和局部截图。选择支持图片输入的 Chat Completions 服务。留空或关闭即可沿用主模型。",
     locNew: "新增定位服务", locOff: "沿用主模型", locAddress: "接口地址", locKey: "本机可留空", locService: "定位服务", locEnabled: "仅在省流模式开启时生效。", locNote: "保存后，局部截图会发送至所选地址。远程调用可能另外收费。",
     tokens: "今日用量", inputCount: "输入", outputCount: "输出", cachedCount: "缓存命中", localCount: "本地操作", uiaCount: "无图快通道", groundCount: "独立定位", refreshUsage: "刷新", savedLoc: "已保存定位设置", details: "详情", costHint: "按模型返回值汇总。订阅显示等值估算，缺失用量的请求不计入 Token。",
@@ -320,9 +348,13 @@ const WORDS = {
     ideas: [["干活更积极", "干活更积极"], ["少说话", "少说话"], ["多等我确认", "多等我确认，动手前先问我"], ["主要教我怎么做", "主要教我怎么做，不要替我操作"], ["默认用…浏览器", "默认用 … 浏览器"]],
   },
   en: {
-    efficiency: "Eco & usage", local_commands: "Local commands", "about-local_commands": "In Eco, complete typed or push-to-talk commands like “Open Notepad” bypass the planner. Custom preferences and continuous listening use normal handling.",
+    efficiency: "Eco & usage", local_commands: "Local commands", "about-local_commands": "In Eco, complete commands like “Open Notepad”, “Search …”, or user [macros] in settings.toml run locally with zero tokens.",
     uia: "UI controls", "about-uia": "In Eco, send control names and coordinates for simple actions. Use screenshots for visual tasks, annotations and uncertain targets.",
     fast_route: "Fast/slow routing", "about-fast_route": "In Eco, route simple turns to lightweight gpt-6-luna and automatically escalate complex, visual, or retried turns to the primary model. OpenAI / ChatGPT plan only.",
+    appearance: "Appearance", theme: "Theme", "theme-auto": "System", "theme-light": "Light", "theme-dark": "Dark",
+    idleOpacity: "Idle opacity", auto_hide: "Edge auto-tuck", "about-auto_hide": "Gently tuck the floating island to the screen edge after ~24s of idle time.",
+    fullscreen_hide: "Hide in fullscreen", "about-fullscreen_hide": "Automatically hide the floating island over fullscreen video, presentations, or games.",
+    prefsTab: "Instructions", historyTab: "Recent tasks", rerun: "Rerun", noHistory: "No recent task history yet", editHotwords: "Edit local speech hotwords",
     locator: "Click locator", locHelp: "The planner chooses a target. A vision model receives just the target description and a cropped image via Chat Completions.",
     locNew: "Add locator service", locOff: "Use planner", locAddress: "Base URL", locKey: "Optional locally", locService: "Service", locEnabled: "Requires Eco mode to be enabled.", locNote: "Crops go to the selected service. Remote calls may cost extra.",
     tokens: "Today", inputCount: "Input", outputCount: "Output", cachedCount: "Cached", localCount: "Local actions", uiaCount: "Zero-image", groundCount: "Locator calls", refreshUsage: "Refresh", savedLoc: "Locator saved", details: "Details", costHint: "Reported tokens only. Plan prices are estimates. Missing usage is excluded from token totals.",
@@ -360,7 +392,7 @@ const host = window.chrome && window.chrome.webview;
 const tell = (what, more) => host && host.postMessage({ do: what, ...more });
 
 let state = null;
-let view = { page: "", from: "first", who: "deepseek", side: "work", tab: "gpt", id: "", up: "model", edit: false, form: {}, test: null, names: null, pick: false, locPick: false, gptPick: false, setup: false, busy: false, wrong: "", sure: "", said: "", grab: false, grabbed: "", was: null, text: "", at: 0 };
+let view = { page: "", from: "first", who: "deepseek", side: "work", tab: "gpt", prefsTab: "prefs", id: "", up: "model", edit: false, form: {}, test: null, names: null, pick: false, locPick: false, gptPick: false, setup: false, busy: false, wrong: "", sure: "", said: "", grab: false, grabbed: "", was: null, text: "", at: 0 };
 let heard = 0, fresh = "", hearing = false;
 const last = { work: "", hear: "" }; // the user's own service each side used while this window was open
 const GPT_FALLBACK = [
@@ -739,6 +771,49 @@ function openEco() {
   tell("refresh");
 }
 const PAGES = {
+  appearance: () => {
+    const op = state.idle_opacity ?? 100;
+    const out = el("output", { id: "opacity-out" }, op + "%");
+    const pctW = (v) => Math.max(10, ((v - 40) / 60) * 100).toFixed(1) + "%";
+    const fill = el("i", { class: "size-fill", style: "width:" + pctW(op) });
+    const slider = el("input", {
+      type: "range", id: "opacity-range", min: 40, max: 100, step: 5, value: op,
+      "aria-label": w("idleOpacity"),
+      oninput: (e) => {
+        const v = +e.target.value;
+        state.idle_opacity = v;
+        out.textContent = v + "%";
+        fill.style.width = pctW(v);
+        tell("appearance", { idle_opacity: v });
+      },
+      onchange: (e) => {
+        const v = +e.target.value;
+        state.idle_opacity = v;
+        out.textContent = v + "%";
+        fill.style.width = pctW(v);
+        tell("set", { id: "idle_opacity", value: String(v) });
+      },
+    });
+    const themeRow = {
+      id: "theme", name: "theme", value: state.theme || "auto",
+      options: [["auto", "theme-auto"], ["light", "theme-light"], ["dark", "theme-dark"]],
+      press: (val) => {
+        state.theme = val;
+        if (val === "dark") state.dark = true;
+        else if (val === "light") state.dark = false;
+        choose("theme", val, "theme-" + val);
+      },
+    };
+    return [
+      el("h1", {}, w("appearance")),
+      el("div", { class: "rows", style: "margin-top:16px" },
+        el("div", { class: "row" }, el("span", { class: "fill" }, w("theme")), seg(themeRow, "theme-seg")),
+        el("div", { class: "row" },
+          el("span", { class: "fill" }, w("idleOpacity")),
+          el("div", { class: "op-wrap" }, el("span", { class: "size-track" }, fill, slider), out)),
+        state.rows.filter((r) => ["auto_hide", "fullscreen_hide"].includes(r.id)).map(explained)),
+    ];
+  },
   eco: () => {
     const u = state.usage || {}, g = state.grounding || {};
     const num = k => Number(u[k] || 0).toLocaleString();
@@ -911,7 +986,8 @@ const PAGES = {
         state.rows.filter((r) => r.id === "eco").map((r) => el("div",{class:"row"},
           el("button",{class:"fill eco-link",id:"eco-details",onclick:openEco},w("efficiency"),icon("more")),seg(r))),
         state.rows.filter((r) => r.id === "pointer").map((r) => choice(r)),
-        state.prefs && el("button", { class: "row", id: "prefs", onclick: () => move({ page: "prefs" }) }, el("span", {}, w("prefs")), el("span", { class: "note" }, state.prefs.lines.length || ""), icon("more")),
+        state.prefs && el("button", { class: "row", id: "prefs", onclick: () => move({ page: "prefs", prefsTab: "prefs" }) }, el("span", {}, w("prefs")), el("span", { class: "note" }, state.prefs.lines.length || ""), icon("more")),
+        el("button", { class: "row", id: "appearance", onclick: () => move({ page: "appearance" }) }, el("span", {}, w("appearance")), el("span", { class: "note" }, w("theme-" + (state.theme || "auto"))), icon("more")),
         el("div", { class: "row" }, el("span", { class: "fill", style: "flex:1" }, w("language")), seg(langs()))),
       el("button", { class: "usage-bar", id: "usage-bar", title: usageTip, onclick: openEco },
         el("span", { class: "u-meta" }, usageLine),
@@ -979,12 +1055,25 @@ const PAGES = {
     } }, name);
     const n = left(null, ""), much = size(p.lines);
     const ideas = w("ideas").filter(([, text]) => !p.lines.some((l) => { const [a, b] = text.split("…"); return b === undefined ? l === text : l.startsWith(a) && l.endsWith(b); }) && text.length < n);
+    const ptab = view.prefsTab || "prefs";
+    const hist = Array.isArray(state.history) ? state.history : [];
+    const switcher = seg({ id: "ptab", name: "prefs", value: ptab, options: [["prefs", "prefsTab"], ["history", "historyTab"]], press: (v) => move({ prefsTab: v }) }, "wide");
     return [
-      el("h1", {}, w("prefs")),
-      el("div", { class: "lines" }, p.lines.map(row), n > 0 && el("div", { class: "line" }, el("input", { id: "add", placeholder: w("add"), "aria-label": w("add"), spellcheck: "false", onpaste: paste(null), onkeydown: enter }), whole(() => null, true))),
-      n < NEAR && el("p", { class: "count" + (much > p.most ? " no" : "") }, much > p.most ? w("tooMuch")(much, p.most) : w("left")(Math.max(0, n))),
-      ideas.length > 0 && el("div", { class: "ideas" }, ideas.map(idea)),
-      el("div", { class: "foot", style: "margin-top:14px" }, sure("clear-prefs", "sureP", "clear", () => { state.prefs.lines = []; tell("prefs", { now: [] }); }) || sure("clear-log", "sureL", "clear", () => { p.log = false; tell("forget"); }) || [p.lines.length > 0 && text(w("clearPrefs"), () => move({ sure: "clear-prefs" }), { id: "clear-prefs" }), el("span", { style: "flex:1" }), p.log && text(w("clearLog"), () => move({ sure: "clear-log" }), { id: "clear-log" })]),
+      el("h1", {}, w(ptab === "history" ? "historyTab" : "prefs")),
+      switcher,
+      ptab === "history" ? [
+        el("div", { class: "lines" }, hist.length ? hist.map((h, idx) =>
+          el("div", { class: "hist-row", id: "h-" + idx },
+            el("div", { class: "hist-info" }, el("b", { title: h.text }, h.text), el("small", {}, h.at)),
+            el("button", { class: "hist-run", onclick: () => tell("rerun", { text: h.text }) }, w("rerun"))))
+          : el("p", { class: "hist-empty" }, w("noHistory"))),
+        el("div", { class: "foot", style: "margin-top:14px" }, sure("clear-log", "sureL", "clear", () => { p.log = false; state.history = []; tell("forget"); }) || [el("span", { style: "flex:1" }), (p.log || hist.length > 0) && text(w("clearLog"), () => move({ sure: "clear-log" }), { id: "clear-log" })]),
+      ] : [
+        el("div", { class: "lines" }, p.lines.map(row), n > 0 && el("div", { class: "line" }, el("input", { id: "add", placeholder: w("add"), "aria-label": w("add"), spellcheck: "false", onpaste: paste(null), onkeydown: enter }), whole(() => null, true))),
+        n < NEAR && el("p", { class: "count" + (much > p.most ? " no" : "") }, much > p.most ? w("tooMuch")(much, p.most) : w("left")(Math.max(0, n))),
+        ideas.length > 0 && el("div", { class: "ideas" }, ideas.map(idea)),
+        el("div", { class: "foot", style: "margin-top:14px" }, sure("clear-prefs", "sureP", "clear", () => { state.prefs.lines = []; tell("prefs", { now: [] }); }) || sure("clear-log", "sureL", "clear", () => { p.log = false; state.history = []; tell("forget"); }) || [p.lines.length > 0 && text(w("clearPrefs"), () => move({ sure: "clear-prefs" }), { id: "clear-prefs" }), el("span", { style: "flex:1" }), p.log && text(w("clearLog"), () => move({ sure: "clear-log" }), { id: "clear-log" })]),
+      ],
     ];
   },
   pref: () => {
@@ -1042,6 +1131,7 @@ const PAGES = {
       ["api", "deepseek"].includes(tab) && !typing && el("div", { class: "rows", style: "margin-top:14px;border-top-color:transparent" },
         account(side, tab, "API Key", "···· " + acc(side, tab).tail + (side === "hear" && state.work === tab ? "  ·  " + w("shared") : ""), change, change), side === "work" && [speed(tab), precise(tab)]),
       who && who !== "custom" && !typing && el("div", { class: "low" }, who === "plan" ? text(w("usage"), () => tell("open", { what: "usage" })) : el("span"), text(w(who === "plan" ? "out" : "cut"), () => tell("cut", { who, side }), { id: "cut" })),
+      side === "hear" && tab === "custom" && state.hotwords && el("div", { class: "low" }, text(w("editHotwords"), () => tell("open-hotwords"), { id: "open-hotwords" }), el("span")),
       tab === "gpt" && hasGpt && view.gptPick && [
         el("div", { class: "veil", onclick: () => move({ gptPick: false }) }),
         el("div", { class: "pop loc-pop", id: "gpt-pop", role: "listbox", "aria-label": w("modelName") },
@@ -1073,7 +1163,7 @@ const PAGES = {
   },
 };
 
-const BACK = { eco: () => "home", locator: () => "eco", first: () => "hello", hearing: () => (view.setup ? "hello" : "home"), mic: () => (any() ? "hello" : "first"), talk: () => "mic", ready: () => (state.hear ? "talk" : "hearing"), model: () => "home", prefs: () => "home", pref: () => "prefs", key: () => view.from, custom: () => view.from, service: () => view.up, login: () => view.from };
+const BACK = { appearance: () => "home", eco: () => "home", locator: () => "eco", first: () => "hello", hearing: () => (view.setup ? "hello" : "home"), mic: () => (any() ? "hello" : "first"), talk: () => "mic", ready: () => (state.hear ? "talk" : "hearing"), model: () => "home", prefs: () => "home", pref: () => "prefs", key: () => view.from, custom: () => view.from, service: () => view.up, login: () => view.from };
 const SKIP = { first: "mic", mic: "talk", talk: "ready" };
 
 const finish = () => tell("finish");
@@ -1169,6 +1259,7 @@ function draw(other) {
   late = 0;
   const page = document.getElementById("page"), ball = document.getElementById("ball"), focus = document.activeElement?.id, before = Object.fromEntries([...document.querySelectorAll(".thumb")].map((t) => [t.id, t.style.transform])), at = document.querySelector(".many,#pop,#loc-pop,#gpt-pop,.lines,#long")?.scrollTop, was = !!(document.getElementById("pop") || document.getElementById("loc-pop") || document.getElementById("gpt-pop"));
   document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
+  document.documentElement.dataset.theme = state.dark ? "dark" : "light";
   page.classList.toggle("is-home", view.page === "home");
   const back = BACK[view.page]?.(), skip = view.setup && SKIP[view.page];
   page.replaceChildren(el("header", {}, back ? el("button", { class: "ico", "aria-label": w("back"), id: "back", onclick: () => move({ page: back }) }, icon("back")) : el("span"), skip && text(w("skip"), () => move({ page: skip }), { id: "skip" })), ...PAGES[view.page]().flat().filter(Boolean));

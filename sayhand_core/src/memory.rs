@@ -368,6 +368,47 @@ impl Memory {
         Ok(())
     }
 
+    /// Recent completed task summaries (newest first), formatted as `(date_time, text)` for quick rerun in Settings.
+    pub fn recent_entries(&self, limit: usize) -> Vec<(String, String)> {
+        if limit == 0 {
+            return vec![];
+        }
+        let mut out = Vec::with_capacity(limit);
+        for d in self.all_days().into_iter().rev() {
+            let Ok(bytes) = std::fs::read(self.file(d)) else { continue };
+            let text = String::from_utf8_lossy(&bytes);
+            for line in text.lines().rev() {
+                let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+                if v["about"].is_string() {
+                    continue;
+                }
+                let summary = v["name"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .or_else(|| v["did"].as_str())
+                    .unwrap_or("")
+                    .trim();
+                if summary.is_empty() {
+                    continue;
+                }
+                let time = v["from"].as_str().unwrap_or("");
+                let stamp = if time.len() >= 16 {
+                    time[5..16].replace('T', " ")
+                } else {
+                    d.format("%m-%d").to_string()
+                };
+                if out.iter().any(|(_, prev): &(String, String)| prev == summary) {
+                    continue;
+                }
+                out.push((stamp, summary.to_string()));
+                if out.len() >= limit {
+                    return out;
+                }
+            }
+        }
+        out
+    }
+
     /// What was done on these days, for the model; the newest of it if there is too much.
     pub fn told(&self, from: NaiveDate, to: NaiveDate, today: NaiveDate) -> String {
         let (from, to) = (from.min(to), from.max(to));

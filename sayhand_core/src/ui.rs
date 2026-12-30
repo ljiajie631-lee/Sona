@@ -91,6 +91,100 @@ pub enum Outcome {
 static AUDIO_LEVEL: AtomicU32 = AtomicU32::new(0);
 static REAL_LBUTTON: AtomicBool = AtomicBool::new(false);
 static ICON_ZOOM_PCT: AtomicU32 = AtomicU32::new(0);
+static APPEARANCE_DARK: AtomicBool = AtomicBool::new(false);
+static APPEARANCE_IDLE_OPACITY: AtomicU32 = AtomicU32::new(100);
+static APPEARANCE_AUTO_HIDE: AtomicBool = AtomicBool::new(true);
+static APPEARANCE_FULLSCREEN_HIDE: AtomicBool = AtomicBool::new(true);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Appearance {
+    pub dark: bool,
+    pub idle_opacity: u32,
+    pub auto_hide: bool,
+    pub fullscreen_hide: bool,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self { dark: false, idle_opacity: 100, auto_hide: true, fullscreen_hide: true }
+    }
+}
+
+/// True when Windows Personalization has dark app mode enabled (`AppsUseLightTheme == 0`).
+pub fn windows_dark_mode() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    #[link(name = "advapi32")]
+    unsafe extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            subkey: *const u16,
+            value: *const u16,
+            flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut core::ffi::c_void,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+    const HKEY_CURRENT_USER: isize = -2147483647; // 0x80000001
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0".encode_utf16().collect();
+    let valname: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+    let mut data: u32 = 1;
+    let mut size: u32 = core::mem::size_of::<u32>() as u32;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            valname.as_ptr(),
+            RRF_RT_REG_DWORD,
+            core::ptr::null_mut(),
+            (&mut data as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    status == 0 && data == 0
+}
+
+pub fn appearance() -> Appearance {
+    Appearance {
+        dark: APPEARANCE_DARK.load(Ordering::Relaxed),
+        idle_opacity: APPEARANCE_IDLE_OPACITY.load(Ordering::Relaxed).clamp(40, 100),
+        auto_hide: APPEARANCE_AUTO_HIDE.load(Ordering::Relaxed),
+        fullscreen_hide: APPEARANCE_FULLSCREEN_HIDE.load(Ordering::Relaxed),
+    }
+}
+
+pub fn set_appearance(a: Appearance) {
+    APPEARANCE_DARK.store(a.dark, Ordering::Relaxed);
+    APPEARANCE_IDLE_OPACITY.store(a.idle_opacity.clamp(40, 100), Ordering::Relaxed);
+    APPEARANCE_AUTO_HIDE.store(a.auto_hide, Ordering::Relaxed);
+    APPEARANCE_FULLSCREEN_HIDE.store(a.fullscreen_hide, Ordering::Relaxed);
+}
+
+pub fn hotwords_path() -> Option<PathBuf> {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        if let Some(parent) = dir.parent() {
+            let p = parent.join("ui").join("asr_hotwords.json");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+        let p = dir.join("ui").join("asr_hotwords.json");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    for cand in [PathBuf::from("../ui/asr_hotwords.json"), PathBuf::from("ui/asr_hotwords.json")] {
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
+}
 
 pub const ICON_ZOOM_MIN: u32 = 60;
 pub const ICON_ZOOM_MAX: u32 = 120;
@@ -186,6 +280,8 @@ pub enum Front {
     Outcome(Outcome),
     /// Live floating window scale percentage (`60..=120`) changed from Settings.
     Zoom(u32),
+    /// Theme / opacity / auto-hide appearance changed from Settings.
+    Appearance,
 }
 
 static ENGLISH: AtomicBool = AtomicBool::new(false);

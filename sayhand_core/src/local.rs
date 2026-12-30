@@ -1,6 +1,7 @@
 //! Closed, single-intent commands. Never interpret user text as a path, URL or shell argument.
 //! Native actions can only be constructed here; they are not model tools.
 use crate::action::Action;
+use std::collections::BTreeMap;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ pub enum Native {
     Installed(&'static str, &'static str),
     Site(&'static str),
     Search { engine: &'static str, query: String, url: String },
+    Macro { name: String, steps: Vec<Native> },
     Volume(Level),
     Brightness(Level),
     Mute(bool),
@@ -109,9 +111,29 @@ fn web_search(original: &str) -> Option<Native> {
 }
 
 pub fn parse(words: &str, ask_first: bool) -> Option<Action> {
+    parse_with_macros(words, ask_first, &BTreeMap::new())
+}
+
+/// Parse a closed, single-intent command, optionally expanding a user-defined `[macros]` entry
+/// whose steps must all validate as safe non-recursive `Native` local actions (up to 6 steps).
+pub fn parse_with_macros(words: &str, ask_first: bool, macros: &BTreeMap<String, Vec<String>>) -> Option<Action> {
     let s = words.trim().trim_end_matches(['。', '！', '!', '.']).trim_end().to_ascii_lowercase();
     if s.len() > 96 || s.contains(['\n','\r']) { return None }
     let s = ["请帮我", "帮我", "请", "please "].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(&s).trim_start();
+    if !macros.is_empty()
+        && let Some((name, raw_steps)) = macros.iter().find(|(k, _)| k.trim().to_ascii_lowercase() == s)
+        && !raw_steps.is_empty()
+        && raw_steps.len() <= 6
+    {
+        let mut resolved = Vec::with_capacity(raw_steps.len());
+        for step in raw_steps {
+            match parse(step, ask_first) {
+                Some(Action::Local(op)) if !matches!(op, Native::Macro { .. }) => resolved.push(op),
+                _ => return None,
+            }
+        }
+        return Some(Action::Local(Native::Macro { name: name.trim().into(), steps: resolved }));
+    }
     let keys = match s {
         "复制" | "复制选中内容" | "copy" => "ctrl+c",
         "粘贴" | "paste" => "ctrl+v",
@@ -244,6 +266,7 @@ impl Native {
             Self::App(name) | Self::Installed(name, _) => format!("打开 {name}"),
             Self::Site(url) => format!("打开 {url}"),
             Self::Search { engine, query, .. } => format!("{engine}搜索 {query}"),
+            Self::Macro { name, .. } => format!("快捷宏 {name}"),
             Self::Lock => "锁屏".into(),
             Self::Brightness(_) => "调节亮度".into(),
             Self::Volume(_) => "调节音量".into(),
@@ -270,6 +293,16 @@ impl Native {
                 }
                 let wide: Vec<_> = url.encode_utf16().chain([0]).collect();
                 unsafe { ShellExecuteW(None, None, PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+            }
+            Self::Macro { steps, .. } => {
+                let mut ok = !steps.is_empty();
+                for (i, step) in steps.iter().enumerate() {
+                    if i > 0 {
+                        std::thread::sleep(Duration::from_millis(120));
+                    }
+                    ok &= step.execute();
+                }
+                ok
             }
             Self::Lock => unsafe { LockWorkStation().is_ok() },
             Self::Brightness(v) => brightness(*v) == Some(true),
@@ -309,6 +342,17 @@ mod tests {
                 url: "https://github.com/search?q=SayHand".into(),
             }))
         );
+        let mut macros = BTreeMap::new();
+        macros.insert("工作模式".into(), vec!["打开记事本".into(), "音量调到30%".into()]);
+        macros.insert("不安全宏".into(), vec!["打开https://evil.example".into()]);
+        assert_eq!(
+            parse_with_macros("帮我工作模式。", true, &macros),
+            Some(Action::Local(Native::Macro {
+                name: "工作模式".into(),
+                steps: vec![Native::App("notepad.exe"), Native::Volume(Level::Set(30))],
+            }))
+        );
+        assert_eq!(parse_with_macros("不安全宏", true, &macros), None);
         assert!(Action::from_fields("local", &Default::default()).is_none());
     }
 }

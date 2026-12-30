@@ -4,6 +4,7 @@
 use anyhow::{Context, Result};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -125,18 +126,83 @@ fn inner() -> Option<Rc<Inner>> {
     INNER.with_borrow(|i| i.clone())
 }
 
-/// Warm-ivory ceramic background matching Sona's expanded Morphing Ceramic Island (`#EDE9E1`, BGR `0x00E1E9ED`).
+const MAX_HISTORY: usize = 30;
+static HISTORY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+fn push_history(line: &str) {
+    let s = line.trim();
+    if s.is_empty() || crate::text_fast::looks_sensitive(s) {
+        return;
+    }
+    if let Ok(mut h) = HISTORY.lock() {
+        if h.last().map(String::as_str) != Some(s) {
+            h.push(s.to_string());
+            if h.len() > MAX_HISTORY {
+                h.remove(0);
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct HistoryCursor {
+    idx: Option<usize>,
+    draft: String,
+}
+
+impl HistoryCursor {
+    fn up(&mut self, history: &[String], current: &str) -> Option<String> {
+        if history.is_empty() {
+            return None;
+        }
+        let next = match self.idx {
+            None => {
+                self.draft = current.to_string();
+                history.len() - 1
+            }
+            Some(0) => 0,
+            Some(i) => i - 1,
+        };
+        self.idx = Some(next);
+        history.get(next).cloned()
+    }
+
+    fn down(&mut self, history: &[String]) -> Option<String> {
+        let cur = self.idx?;
+        if cur + 1 < history.len() {
+            self.idx = Some(cur + 1);
+            history.get(cur + 1).cloned()
+        } else {
+            self.idx = None;
+            Some(std::mem::take(&mut self.draft))
+        }
+    }
+}
+
+/// Warm-ivory light & warm-charcoal dark ceramic colors matching Sona's Morphing Ceramic Island.
 const CERAMIC_BG: COLORREF = COLORREF(0x00E1E9ED);
 const CERAMIC_INK: COLORREF = COLORREF(0x001E2124);
 const CERAMIC_HINT: COLORREF = COLORREF(0x007E8791);
+const DARK_CERAMIC_BG: COLORREF = COLORREF(0x0024272A);
+const DARK_CERAMIC_INK: COLORREF = COLORREF(0x00E7EEF2);
+const DARK_CERAMIC_HINT: COLORREF = COLORREF(0x008C969E);
+
+fn edit_colors() -> (COLORREF, COLORREF, COLORREF) {
+    if crate::ui::appearance().dark {
+        (DARK_CERAMIC_BG, DARK_CERAMIC_INK, DARK_CERAMIC_HINT)
+    } else {
+        (CERAMIC_BG, CERAMIC_INK, CERAMIC_HINT)
+    }
+}
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match m {
             WM_CTLCOLOREDIT => {
                 let dc = HDC(w.0 as *mut _);
-                SetTextColor(dc, CERAMIC_INK);
-                SetBkColor(dc, CERAMIC_BG);
+                let (bg, ink, _) = edit_colors();
+                SetTextColor(dc, ink);
+                SetBkColor(dc, bg);
                 LRESULT(BRUSH.get().0 as isize)
             }
             WM_ERASEBKGND => {
@@ -200,7 +266,7 @@ unsafe extern "system" fn edit_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LR
             let _ = HideCaret(Some(h));
             let dc = GetDC(Some(h));
             let before = SelectObject(dc, i.letters.into());
-            SetTextColor(dc, CERAMIC_HINT);
+            SetTextColor(dc, edit_colors().2);
             SetBkMode(dc, TRANSPARENT);
             let _ = TextOutW(dc, 0, 0, &i.hint);
             SelectObject(dc, before);
@@ -342,7 +408,7 @@ unsafe fn make((x, y): (i32, i32), sizes: Sizes, font: f32, hint: Vec<u16>, on: 
     unsafe {
         let module = GetModuleHandleW(None)?;
         let class = w!("sayhand line");
-        BRUSH.set(CreateSolidBrush(CERAMIC_BG));
+        BRUSH.set(CreateSolidBrush(edit_colors().0));
         // registering twice is harmless
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: module.into(), lpszClassName: class, hbrBackground: HBRUSH(std::ptr::null_mut()), hCursor: LoadCursorW(None, IDC_IBEAM)?, ..Default::default() });
         let letters = CreateFontW(-(font.round() as i32), 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Microsoft YaHei UI"));
@@ -383,21 +449,66 @@ unsafe fn focus(hwnd: HWND, edit: HWND) {
     }
 }
 
+unsafe fn set_edit_text(edit: HWND, value: &str) {
+    let wide: Vec<u16> = value.replace('\n', "\r\n").encode_utf16().chain([0]).collect();
+    let len = wide.len().saturating_sub(1);
+    unsafe {
+        let _ = SetWindowTextW(edit, windows::core::PCWSTR(wide.as_ptr()));
+        const EM_SETSEL: u32 = 0x00B1;
+        SendMessageW(edit, EM_SETSEL, Some(WPARAM(len)), Some(LPARAM(len as isize)));
+        if let Some(i) = inner() {
+            fit(&i);
+        }
+    }
+}
+
+unsafe fn caret_line_bounds(edit: HWND) -> (bool, bool) {
+    const EM_GETSEL: u32 = 0x00B0;
+    const EM_LINEFROMCHAR: u32 = 0x00C9;
+    unsafe {
+        let mut start = 0u32;
+        let mut end = 0u32;
+        SendMessageW(edit, EM_GETSEL, Some(WPARAM(&mut start as *mut u32 as usize)), Some(LPARAM(&mut end as *mut u32 as isize)));
+        let line = SendMessageW(edit, EM_LINEFROMCHAR, Some(WPARAM(start as usize)), None).0 as isize;
+        let total = SendMessageW(edit, EM_GETLINECOUNT, None, None).0.max(1) as isize;
+        (line <= 0, line + 1 >= total)
+    }
+}
+
 /// Until Enter or Esc is pressed, or the window is told to go. Enter together with Shift begins a new line.
+/// Up/Down arrows cycle recent submitted commands when on the first/last line.
 unsafe fn serve(edit: HWND) -> Option<String> {
     let mut m = MSG::default();
+    let mut cursor = HistoryCursor::default();
     unsafe {
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             // while an input method is at work it gets these keys, and they come under another name
             if m.message == WM_KEYDOWN && m.hwnd == edit {
+                let no_mods = GetKeyState(VK_SHIFT.0 as i32) >= 0 && GetKeyState(VK_CONTROL.0 as i32) >= 0 && GetKeyState(VK_MENU.0 as i32) >= 0;
                 match VIRTUAL_KEY(m.wParam.0 as u16) {
                     VK_ESCAPE => return None,
                     VK_RETURN if GetKeyState(VK_SHIFT.0 as i32) >= 0 => {
                         let line = text(edit).trim().to_string();
                         if !line.is_empty() {
+                            push_history(&line);
                             return Some(line);
                         }
                         continue;
+                    }
+                    VK_UP if no_mods && caret_line_bounds(edit).0 => {
+                        let cur = text(edit);
+                        let next = HISTORY.lock().ok().and_then(|h| cursor.up(&h, &cur));
+                        if let Some(val) = next {
+                            set_edit_text(edit, &val);
+                            continue;
+                        }
+                    }
+                    VK_DOWN if no_mods && caret_line_bounds(edit).1 => {
+                        let next = HISTORY.lock().ok().and_then(|h| cursor.down(&h));
+                        if let Some(val) = next {
+                            set_edit_text(edit, &val);
+                            continue;
+                        }
                     }
                     _ => {}
                 }
@@ -420,5 +531,18 @@ mod tests {
         assert!(s.long(60, false, true) && !s.long(49, false, true), "taking one letter back changes nothing");
         assert!(s.long(10, true, false), "two lines are never narrow");
         assert_eq!((s.wide(false), s.wide(true)), (112, 290));
+    }
+
+    #[test]
+    fn history_cursor_cycles_up_and_restores_draft_on_down() {
+        let hist = vec!["打开微信".into(), "音量调到30%".into()];
+        let mut c = HistoryCursor::default();
+        assert_eq!(c.down(&hist), None);
+        assert_eq!(c.up(&hist, "草稿").as_deref(), Some("音量调到30%"));
+        assert_eq!(c.up(&hist, "音量调到30%").as_deref(), Some("打开微信"));
+        assert_eq!(c.up(&hist, "打开微信").as_deref(), Some("打开微信"));
+        assert_eq!(c.down(&hist).as_deref(), Some("音量调到30%"));
+        assert_eq!(c.down(&hist).as_deref(), Some("草稿"));
+        assert_eq!(c.down(&hist), None);
     }
 }

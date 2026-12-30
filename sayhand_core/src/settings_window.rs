@@ -20,7 +20,7 @@ use std::time::Duration;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{CoTaskMemPWSTR, CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler, NavigationStartingEventHandler, NewWindowRequestedEventHandler, ProcessFailedEventHandler, WebMessageReceivedEventHandler, take_pwstr};
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DwmSetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{ClientToScreen, CreateSolidBrush, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -37,9 +37,24 @@ use windows62::core::{Interface, PCWSTR as OldPcwstr, PWSTR as OldPwstr};
 const SIZE: (f32, f32) = (440.0, 672.0);
 /// Where the ball is on the last page of the first steps: its middle, and how wide its picture is. The same numbers stand in the page.
 const BALL: ((f32, f32), f32) = ((220.0, 226.0), 264.0);
-/// Colors as Windows wants them: blue, green, red (`#FAF9F6` warm porcelain ivory, `#7A736A` warm stone title).
+/// Colors as Windows wants them: blue, green, red (`#FAF9F6` warm porcelain ivory, `#1B1917` warm charcoal).
 const PAGE: u32 = 0x00F6F9FA;
 const TITLE: u32 = 0x006A737A;
+const BORDER: u32 = 0x00E4E7EB;
+const DARK_PAGE: u32 = 0x0017191B;
+const DARK_TITLE: u32 = 0x00919BA3;
+const DARK_BORDER: u32 = 0x002B2E33;
+
+fn apply_titlebar_theme(hwnd: HWND, dark: bool) {
+    let immersive: u32 = u32::from(dark);
+    let (page, title, border) = if dark { (DARK_PAGE, DARK_TITLE, DARK_BORDER) } else { (PAGE, TITLE, BORDER) };
+    unsafe {
+        let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const immersive).cast(), size_of::<u32>() as u32);
+        for (what, color) in [(DWMWA_CAPTION_COLOR, page), (DWMWA_TEXT_COLOR, title), (DWMWA_BORDER_COLOR, border)] {
+            let _ = DwmSetWindowAttribute(hwnd, what, (&raw const color).cast(), size_of::<u32>() as u32);
+        }
+    }
+}
 
 /// Something for the page has arrived from another thread.
 const NEWS: u32 = WM_APP + 1;
@@ -332,6 +347,7 @@ impl Window {
         if self.ready {
             let mut state = state_of(&self.app, self.mics.as_deref().unwrap_or_default());
             state["talk"]["looking"] = json!(self.mics.is_none());
+            apply_titlebar_theme(self.hwnd, state["dark"].as_bool().unwrap_or(false));
             self.say(&json!({"say": "state", "state": state}));
         }
     }
@@ -470,7 +486,11 @@ impl Window {
                 match self.app.accounts().set(s("id"), s("value")) {
                     Ok(()) => {
                         self.app.speak();
-                        self.app.changed(false);
+                        if matches!(s("id"), "theme" | "auto_hide" | "fullscreen_hide" | "idle_opacity") {
+                            self.app.accounts().apply_appearance();
+                        } else {
+                            self.app.changed(false);
+                        }
                     }
                     Err(e) => complain(&format!("{e:#}")),
                 }
@@ -478,6 +498,26 @@ impl Window {
                     self.hear();
                 }
                 self.state();
+            }
+            "appearance" => {
+                let mut cur = crate::ui::appearance();
+                if let Some(op) = m["idle_opacity"].as_u64() {
+                    cur.idle_opacity = (op as u32).clamp(40, 100);
+                }
+                crate::ui::set_appearance(cur);
+                crate::ui::front(crate::ui::Front::Appearance);
+            }
+            "open-hotwords" => {
+                if let Some(p) = crate::ui::hotwords_path() {
+                    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(p.as_os_str()), None, None, SW_SHOWNORMAL) };
+                }
+            }
+            "rerun" => {
+                let cmd = s("text").trim().to_string();
+                if !cmd.is_empty() {
+                    self.app.run_command(cmd);
+                    let _ = unsafe { PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+                }
             }
             "reset" => {
                 match self.app.accounts().reset() {
@@ -941,11 +981,9 @@ fn frame() -> Result<HWND> {
             ..Default::default()
         });
         let (r, _) = place(on, k, k)?;
+        let dark = crate::ui::appearance().dark;
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("Sona"), STYLE, r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, Some(module.into()), None)?;
-        // as warm-ivory as the page. Windows 10 does not know these, and keeps its own colors
-        for (what, color) in [(DWMWA_CAPTION_COLOR, PAGE), (DWMWA_TEXT_COLOR, TITLE), (DWMWA_BORDER_COLOR, 0x00E4E7EB)] {
-            let _ = DwmSetWindowAttribute(hwnd, what, (&raw const color).cast(), size_of::<u32>() as u32);
-        }
+        apply_titlebar_theme(hwnd, dark);
         if let Some(i) = tray::icon(tray::COLORED, GetSystemMetrics(SM_CXSMICON)) {
             SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(i.0 as isize)));
         }

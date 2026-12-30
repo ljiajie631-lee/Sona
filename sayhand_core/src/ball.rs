@@ -71,6 +71,86 @@ const SUB: Rgb = Rgb(108, 102, 94);
 const SHADE: Rgb = Rgb(36, 31, 26);
 const SLATE: Rgb = Rgb(76, 70, 64);
 
+#[derive(Clone, Copy, PartialEq)]
+struct Palette {
+    ceramic: Rgb,
+    ceramic_off: Rgb,
+    ceramic_light: Rgb,
+    ink: Rgb,
+    soft: Rgb,
+    dark: Rgb,
+    sub: Rgb,
+    shade: Rgb,
+    slate: Rgb,
+    is_dark: bool,
+}
+
+impl Palette {
+    fn for_theme(dark: bool) -> Self {
+        if dark {
+            Self {
+                ceramic: Rgb(42, 39, 36),
+                ceramic_off: Rgb(48, 45, 42),
+                ceramic_light: Rgb(58, 54, 50),
+                ink: Rgb(242, 238, 231),
+                soft: Rgb(62, 57, 52),
+                dark: Rgb(235, 229, 220),
+                sub: Rgb(168, 160, 150),
+                shade: Rgb(8, 7, 6),
+                slate: Rgb(114, 108, 100),
+                is_dark: true,
+            }
+        } else {
+            Self {
+                ceramic: CERAMIC,
+                ceramic_off: CERAMIC_OFF,
+                ceramic_light: CERAMIC_LIGHT,
+                ink: INK,
+                soft: SOFT,
+                dark: DARK,
+                sub: SUB,
+                shade: SHADE,
+                slate: SLATE,
+                is_dark: false,
+            }
+        }
+    }
+}
+
+/// True when a third-party foreground window covers its entire monitor (fullscreen video, presentation, or game).
+fn fullscreen_active() -> bool {
+    if cfg!(test) {
+        return false;
+    }
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || IsIconic(fg).as_bool() || !IsWindowVisible(fg).as_bool() {
+            return false;
+        }
+        let mut cls = [0u16; 64];
+        let n = GetClassNameW(fg, &mut cls);
+        if n > 0 {
+            let name = String::from_utf16_lossy(&cls[..n as usize]);
+            if matches!(name.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd")
+                || name.starts_with("sayhand")
+            {
+                return false;
+            }
+        }
+        let mut wr = RECT::default();
+        if GetWindowRect(fg, &mut wr).is_err() {
+            return false;
+        }
+        let mon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(mon, &mut mi).as_bool() {
+            return false;
+        }
+        let m = mi.rcMonitor;
+        wr.left <= m.left && wr.top <= m.top && wr.right >= m.right && wr.bottom >= m.bottom
+    }
+}
+
 /// How long a few words stay, and how to begin.
 const NOTE_STAYS: Duration = Duration::from_secs(5);
 const TROUBLE_STAYS: Duration = Duration::from_secs(12);
@@ -359,7 +439,7 @@ impl State {
                 self.note = Some((text, now));
             }
             Front::Outcome(o) => self.outcome = Some((o, Instant::now())),
-            Front::Zoom(_) => {}
+            Front::Zoom(_) | Front::Appearance => {}
         }
     }
 
@@ -825,6 +905,76 @@ impl Picture {
         }
     }
 
+    /// Procedural warm-charcoal dark ceramic squircle tile + sculpted recessed circular dish
+    /// matching Sona's Direction B geometry in dark mode (`morph`: 0 = standalone tile, 1 = merged into dark island).
+    fn draw_dark_ceramic_tile(&mut self, mid: (f32, f32), draw_side: f32, grey: f32, morph: f32) {
+        let half = draw_side * 0.386;
+        let rect = [mid.0 - half, mid.1 - half, half * 2.0, half * 2.0];
+        let cr = half * 0.48;
+        let dish_r = draw_side * 0.258;
+        let g = grey.clamp(0.0, 1.0);
+        let tile_a = (1.0 - morph).clamp(0.0, 1.0);
+        let base_r = 42.0 + 6.0 * g;
+        let base_g = 39.0 + 6.0 * g;
+        let base_b = 36.0 + 6.0 * g;
+        let x0 = ((rect[0] - 4.0).floor() as isize).clamp(0, self.w as isize) as usize;
+        let y0 = ((rect[1] - 4.0).floor() as isize).clamp(0, self.h as isize) as usize;
+        let x1 = ((rect[0] + rect[2] + 4.0).ceil() as isize).clamp(0, self.w as isize) as usize;
+        let y1 = ((rect[1] + rect[3] + 4.0).ceil() as isize).clamp(0, self.h as isize) as usize;
+        for y in y0..y1 {
+            let fy = y as f32 + 0.5;
+            for x in x0..x1 {
+                let fx = x as f32 + 0.5;
+                let dx = fx - mid.0;
+                let dy = fy - mid.1;
+                let dist = dx.hypot(dy);
+                let in_dish = (dish_r + 1.5 - dist).clamp(0.0, 1.0);
+                let d_sq = rounded(rect, cr, fx, fy);
+                let in_sq = (0.5 - d_sq).clamp(0.0, 1.0);
+                if in_sq <= 0.0 {
+                    continue;
+                }
+                let alpha = if in_dish > 0.0 {
+                    (in_dish + tile_a * (1.0 - in_dish)) * in_sq
+                } else {
+                    tile_a * in_sq
+                };
+                if alpha <= 0.002 {
+                    continue;
+                }
+                let (mut r, mut gr, mut b) = (base_r, base_g, base_b);
+                if tile_a > 0.01 && d_sq > -4.0 {
+                    let edge = ((-d_sq).max(0.0) / 4.0).clamp(0.0, 1.0);
+                    let bevel = (1.0 - edge) * (1.0 - edge);
+                    let light = (-dx - dy) / (half * 2.0);
+                    let delta = (14.0 * light - 4.0) * bevel * tile_a;
+                    r += delta;
+                    gr += delta;
+                    b += delta;
+                }
+                if in_dish > 0.0 {
+                    // Sculpted recessed circular bowl: darker top-left wall, warm subtle rim catchlight bottom-right
+                    let nr = (dist / dish_r).clamp(0.0, 1.0);
+                    let dir = (dx + dy) / (dish_r * 1.414);
+                    let bowl = -11.0 * (1.0 - nr * nr * 0.45) + 12.0 * dir * nr * nr;
+                    r += bowl * in_dish;
+                    gr += bowl * in_dish;
+                    b += bowl * 0.96 * in_dish;
+                }
+                let i = (y * self.w + x) * 4;
+                let a = alpha.clamp(0.0, 1.0);
+                let sr = r.clamp(0.0, 255.0);
+                let sg = gr.clamp(0.0, 255.0);
+                let sb = b.clamp(0.0, 255.0);
+                let inv = 1.0 - a;
+                self.px[i] = (sb * a + self.px[i] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+                self.px[i + 1] = (sg * a + self.px[i + 1] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+                self.px[i + 2] = (sr * a + self.px[i + 2] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+                self.px[i + 3] = ((a + (self.px[i + 3] as f32 / 255.0) * inv) * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+
     /// Sona's signature 3 anodized burnt-orange 3D acoustic pill bars rendered inside the recessed ceramic dish.
     /// `heights` are normalized bar heights (at rest: `[0.188, 0.367, 0.250]`). Supports smooth inertial rotation and voice-reactive bounce.
     fn draw_sona_bars(&mut self, (cx, cy): (f32, f32), unit: f32, heights: [f32; 3], angle: f32, grey: f32, alpha: f32) {
@@ -965,8 +1115,8 @@ fn rounded([l, t, w, h]: [f32; 4], r: f32, x: f32, y: f32) -> f32 {
 }
 
 /// Sona's Morphing Ceramic Island slab with 3D porcelain rim bevel, warm stone contour, and soft ambient shadow.
-/// `r`: left, top, width, height in pixels. Interior (`d <= -3*k`) is strictly uniform `CERAMIC` so Win32 Edit & D2 text sit seamlessly.
-fn strip(w: usize, h: usize, r: [f32; 4], k: f32, alpha: f32, grey: f32) -> (Picture, Vec<u8>) {
+/// `r`: left, top, width, height in pixels. Interior (`d <= -3*k`) is strictly uniform `pal.ceramic` so Win32 Edit & D2 text sit seamlessly.
+fn strip(w: usize, h: usize, r: [f32; 4], k: f32, alpha: f32, grey: f32, pal: Palette) -> (Picture, Vec<u8>) {
     let (mut p, mut mask) = (Picture::new(w, h), vec![0; w * h]);
     if alpha <= 0.0 {
         return (p, mask);
@@ -974,9 +1124,9 @@ fn strip(w: usize, h: usize, r: [f32; 4], k: f32, alpha: f32, grey: f32) -> (Pic
     let rad = (ISLAND_R * k).min(r[2] * 0.5).min(r[3] * 0.5);
     let g = grey.clamp(0.0, 1.0);
     let lerp = |a: u8, b: u8| a as f32 + (b as f32 - a as f32) * g;
-    let base_r = lerp(CERAMIC.0, CERAMIC_OFF.0);
-    let base_g = lerp(CERAMIC.1, CERAMIC_OFF.1);
-    let base_b = lerp(CERAMIC.2, CERAMIC_OFF.2);
+    let base_r = lerp(pal.ceramic.0, pal.ceramic_off.0);
+    let base_g = lerp(pal.ceramic.1, pal.ceramic_off.1);
+    let base_b = lerp(pal.ceramic.2, pal.ceramic_off.2);
     let rim_depth = 3.0 * k;
     let side_span = 4.8 * k;
     // how dark a blurred edge is at this distance from it
@@ -1000,7 +1150,11 @@ fn strip(w: usize, h: usize, r: [f32; 4], k: f32, alpha: f32, grey: f32) -> (Pic
                 let edge = ((-d).max(0.0) / rim_depth).clamp(0.0, 1.0);
                 let bevel = (1.0 - edge) * (1.0 - edge);
                 let spec = (1.0 - ((d + 0.85 * k).abs() / (0.75 * k)).clamp(0.0, 1.0)) * tl;
-                let delta = (14.0 * tl - 13.0 * br) * bevel + 6.5 * spec;
+                let delta = if pal.is_dark {
+                    (12.0 * tl - 10.0 * br) * bevel + 5.0 * spec
+                } else {
+                    (14.0 * tl - 13.0 * br) * bevel + 6.5 * spec
+                };
                 sr = (base_r + delta).clamp(0.0, 255.0);
                 sg = (base_g + delta).clamp(0.0, 255.0);
                 sb = (base_b + delta * 0.94).clamp(0.0, 255.0);
@@ -1008,16 +1162,16 @@ fn strip(w: usize, h: usize, r: [f32; 4], k: f32, alpha: f32, grey: f32) -> (Pic
             let dark = if cover >= 1.0 {
                 0.0
             } else {
-                // Delicate warm stone outer hairline + soft grounded ambient shadow matching `ball-dish.png`
-                let near = 0.14 * (0.5 - d + 0.55 * k).clamp(0.0, 1.0);
-                let low = 0.11 * soft(rounded(r, rad, fx, fy - 2.0 * k), 5.5);
-                let far = 0.18 * soft(rounded(r, rad, fx, fy - 9.0 * k), 26.0);
+                // Delicate outer hairline + soft grounded ambient shadow
+                let near = (if pal.is_dark { 0.28 } else { 0.14 }) * (0.5 - d + 0.55 * k).clamp(0.0, 1.0);
+                let low = (if pal.is_dark { 0.22 } else { 0.11 }) * soft(rounded(r, rad, fx, fy - 2.0 * k), 5.5);
+                let far = (if pal.is_dark { 0.34 } else { 0.18 }) * soft(rounded(r, rad, fx, fy - 9.0 * k), 26.0);
                 1.0 - (1.0 - near) * (1.0 - low) * (1.0 - far)
             };
             let i = y * w + x;
             let under = dark * (1.0 - cover);
             let ch = |body: f32, sh: u8| ((body * cover + sh as f32 * under) * alpha).round().clamp(0.0, 255.0) as u8;
-            p.px[i * 4..][..4].copy_from_slice(&[ch(sb, SHADE.2), ch(sg, SHADE.1), ch(sr, SHADE.0), ((cover + under) * alpha * 255.0).round().clamp(0.0, 255.0) as u8]);
+            p.px[i * 4..][..4].copy_from_slice(&[ch(sb, pal.shade.2), ch(sg, pal.shade.1), ch(sr, pal.shade.0), ((cover + under) * alpha * 255.0).round().clamp(0.0, 255.0) as u8]);
             mask[i] = (cover * alpha * 255.0).round() as u8;
         }
     }
@@ -1435,8 +1589,12 @@ struct Stage {
     born: Instant,
     /// What was drawn last is what is to be seen as long as nothing changes.
     rests: bool,
+    dark: bool,
+    last_alpha: f32,
+    fs_hidden: bool,
+    last_fs_check: Instant,
     /// The strip as it was drawn last, and for what.
-    strip: Option<([f32; 7], Picture, Vec<u8>)>,
+    strip: Option<([f32; 8], Picture, Vec<u8>)>,
     /// The words as pictures: text, note, and those on the buttons.
     drawn: Vec<(Picture, [f32; 2])>,
     typing: Option<TypeBox>,
@@ -1518,6 +1676,10 @@ impl Stage {
             out: false,
             born: now,
             rests: true,
+            dark: ui::appearance().dark,
+            last_alpha: 1.0,
+            fs_hidden: false,
+            last_fs_check: now,
             strip: None,
             drawn: vec![],
             typing: None,
@@ -1572,6 +1734,14 @@ impl Stage {
             let live_pct = ui::icon_zoom_pct();
             if live_pct != self.zoom_pct {
                 self.apply_zoom(live_pct, Instant::now());
+            }
+            let live_dark = ui::appearance().dark;
+            if live_dark != self.dark {
+                self.dark = live_dark;
+                self.strip = None;
+                let cur = self.layout.clone();
+                self.drawn = self.write(&cur).unwrap_or_default();
+                self.rests = false;
             }
             self.settle();
             self.hover();
@@ -1731,15 +1901,38 @@ impl Stage {
         } else {
             self.away_since = None;
         }
-        // 2. Smart auto-hide (edge peek) when completely idle & mouse away
+        // 2. Fullscreen auto-hide & smart edge auto-tuck when completely idle
+        let app_cfg = ui::appearance();
         let busy_now = self.over
             || self.drag.is_some()
             || self.typing.is_some()
             || self.state.active_outcome(now).is_some()
             || !self.state.idle()
             || self.look.as_ref().is_some_and(|l| !l.bare() || matches!(l.pose, Pose::Hear | Pose::Think));
-        if busy_now {
-            self.last_active = now;
+        if app_cfg.fullscreen_hide && !busy_now {
+            if now.saturating_duration_since(self.last_fs_check) >= Duration::from_millis(500) {
+                self.last_fs_check = now;
+                let fs = fullscreen_active();
+                if fs != self.fs_hidden {
+                    self.fs_hidden = fs;
+                    if fs {
+                        self.glass.hide();
+                    } else {
+                        self.rests = false;
+                    }
+                }
+            }
+            if self.fs_hidden {
+                return;
+            }
+        } else if self.fs_hidden {
+            self.fs_hidden = false;
+            self.rests = false;
+        }
+        if busy_now || !app_cfg.auto_hide {
+            if busy_now {
+                self.last_active = now;
+            }
             if self.peek_g.to != 0.0 {
                 self.peek_g.go(0.0, now);
                 self.rests = false;
@@ -1793,6 +1986,17 @@ impl Stage {
                 self.last_active = now;
                 if let Front::Zoom(pct) = f {
                     self.apply_zoom(pct, now);
+                    return;
+                }
+                if matches!(f, Front::Appearance) {
+                    let live_dark = ui::appearance().dark;
+                    if live_dark != self.dark {
+                        self.dark = live_dark;
+                        self.strip = None;
+                        let cur = self.layout.clone();
+                        self.drawn = self.write(&cur).unwrap_or_default();
+                    }
+                    self.rests = false;
                     return;
                 }
                 if let Front::Face(Face { place: Some((screen, k)), .. }) = &f {
@@ -2117,17 +2321,24 @@ impl Stage {
 
     /// The words of this layout as pictures, and where they go in units.
     fn write(&mut self, l: &Layout) -> Result<Vec<(Picture, [f32; 2])>> {
+        let pal = Palette::for_theme(self.dark);
         let (k, mut all) = (self.k, vec![]);
         let line = self.d2.text("字", FONT * k, 1e4).1 / k;
         if !l.text.is_empty() {
-            all.push((words(&mut self.d2, &l.text, l.text_w + 1.0, line, INK, k, false, CERAMIC)?, [WORDS, (HIGH - line) / 2.0]));
+            all.push((words(&mut self.d2, &l.text, l.text_w + 1.0, line, pal.ink, k, false, pal.ceramic)?, [WORDS, (HIGH - line) / 2.0]));
         }
         if !l.note.is_empty() {
             let [x, y, w, h] = l.note_at;
-            all.push((words(&mut self.d2, &l.note, w, h, if l.text.is_empty() { INK } else { SUB }, k, false, CERAMIC)?, [x, y]));
+            all.push((words(&mut self.d2, &l.note, w, h, if l.text.is_empty() { pal.ink } else { pal.sub }, k, false, pal.ceramic)?, [x, y]));
         }
         for (p, [x, y, w, h], text) in l.buttons.iter().filter(|b| !b.2.is_empty()) {
-            let (color, on) = if *p == Press::No { (INK, SOFT) } else { (CERAMIC_LIGHT, DARK) };
+            let (color, on) = if *p == Press::No {
+                (pal.ink, pal.soft)
+            } else if pal.is_dark {
+                (pal.ceramic, pal.dark)
+            } else {
+                (pal.ceramic_light, pal.dark)
+            };
             all.push((words(&mut self.d2, text, w - 16.0, line, color, k, true, on)?, [x + 8.0, y + (h - line) / 2.0]));
         }
         Ok(all)
@@ -2135,7 +2346,7 @@ impl Stage {
 
     fn draw(&mut self) {
         let now = Instant::now();
-        if self.arrive(now) {
+        if self.fs_hidden || self.arrive(now) {
             return;
         }
         let home = self.home(now);
@@ -2148,11 +2359,16 @@ impl Stage {
             let (corner, size) = self.place(now);
             b.show(field(corner, size, r.row, self.k));
         }
-        if rested && !moving && !breathing && !back && was == self.out {
+        let app_cfg = ui::appearance();
+        let active = self.over || self.drag.is_some() || self.typing.is_some() || !look.bare() || matches!(look.pose, Pose::Hear | Pose::Think) || self.state.active_outcome(now).is_some();
+        let base_alpha = if active { 1.0 } else { (app_cfg.idle_opacity as f32 / 100.0).clamp(0.4, 1.0) };
+        let alpha = (base_alpha * (1.0 - 0.30 * self.peek_g.at(now).clamp(0.0, 1.0))).clamp(0.28, 1.0);
+        let alpha_changed = (alpha - self.last_alpha).abs() > 0.005;
+        if rested && !moving && !breathing && !back && was == self.out && !alpha_changed {
             return;
         }
+        self.last_alpha = alpha;
         let (p, at) = self.picture(&look, now);
-        let alpha = 1.0 - 0.30 * self.peek_g.at(now).clamp(0.0, 1.0);
         let _ = self.glass.show(&p, at, alpha);
     }
 
@@ -2253,10 +2469,11 @@ impl Stage {
         let (flat, thin) = self.wobble(now);
         let slab_rect = [x + thin * k, y + flat * k, (w - 2.0 * thin) * k, (h - 2.0 * flat) * k];
         let slab_cr = (ISLAND_R * k).min(slab_rect[2] * 0.5).min(slab_rect[3] * 0.5);
+        let pal = Palette::for_theme(self.dark);
         let grey_q = (grey * 20.0).round() / 20.0;
-        let key = [size.0 as f32, size.1 as f32, slab_rect[0], slab_rect[1], slab_rect[2], white, grey_q];
+        let key = [size.0 as f32, size.1 as f32, slab_rect[0], slab_rect[1], slab_rect[2], white, grey_q, if self.dark { 1.0 } else { 0.0 }];
         if self.strip.as_ref().is_none_or(|s| s.0 != key || self.high.moves(now) || self.wobbled.is_some()) {
-            let (p, mask) = strip(size.0, size.1, slab_rect, k, white, grey_q);
+            let (p, mask) = strip(size.0, size.1, slab_rect, k, white, grey_q, pal);
             self.strip = Some((key, p, mask));
         }
 
@@ -2340,19 +2557,19 @@ impl Stage {
                 let (r, s) = if pushed.is_some() { (10.5 * k, 3.6 * k) } else { (12.0 * k, 4.0 * k) };
                 if let Some(t) = pushed {
                     let wave = (12.0 + 8.0 * curve(PLAIN, t)) * k;
-                    p.fill([cx - wave - k, cy - wave - k, cx + wave + k, cy + wave + k], INK, 0.4 * (1.0 - t), |x, y| ((x - cx).hypot(y - cy) - wave).abs() - 0.8 * k);
+                    p.fill([cx - wave - k, cy - wave - k, cx + wave + k, cy + wave + k], pal.ink, 0.4 * (1.0 - t), |x, y| ((x - cx).hypot(y - cy) - wave).abs() - 0.8 * k);
                 }
-                p.round([cx - r, cy - r, 2.0 * r, 2.0 * r], r, if pushed.is_some() { DARK } else { SOFT }, there);
-                p.round([cx - s, cy - s, 2.0 * s, 2.0 * s], 1.6 * k, if pushed.is_some() { CERAMIC_LIGHT } else { INK }, there);
+                p.round([cx - r, cy - r, 2.0 * r, 2.0 * r], r, if pushed.is_some() { pal.dark } else { pal.soft }, there);
+                p.round([cx - s, cy - s, 2.0 * s, 2.0 * s], 1.6 * k, if pushed.is_some() { if pal.is_dark { pal.ceramic } else { pal.ceramic_light } } else { pal.ink }, there);
             } else {
-                p.round([bx, by, bw, bh], bh / 2.0, if *press == Press::No { SOFT } else { DARK }, white * ink);
+                p.round([bx, by, bw, bh], bh / 2.0, if *press == Press::No { pal.soft } else { pal.dark }, white * ink);
             }
         }
         if let Some([mx, my, side_m, _]) = self.layout.mic {
             let mid_m = (x + (mx + shift + side_m / 2.0) * k, y + (my + h - self.layout.h + side_m / 2.0) * k);
             let r = side_m / 2.0 * k;
-            p.round([mid_m.0 - r, mid_m.1 - r, 2.0 * r, 2.0 * r], r, SOFT, there);
-            sign(&mut p, mid_m, side_m / 33.0 * k, INK, there);
+            p.round([mid_m.0 - r, mid_m.1 - r, 2.0 * r, 2.0 * r], r, pal.soft, there);
+            sign(&mut p, mid_m, side_m / 33.0 * k, pal.ink, there);
         }
         let fixed = self.layout.buttons.iter().filter(|b| !b.2.is_empty()).count();
         let from = self.drawn.len().saturating_sub(fixed);
@@ -2363,9 +2580,13 @@ impl Stage {
 
         // ---- Layer 3: Sculpted recessed circular ceramic bowl (seamless single-piece morph with slab!) ----
         let pics = &self.pictures;
-        p.stamp_ceramic_morph(&pics.dish, at, draw_side, 1.0, white, [7.0, 7.0, 8.0]);
-        if grey > 0.005 {
-            p.stamp_ceramic_morph(&pics.dish_off, at, draw_side, grey, white, [-3.0, -3.0, -4.0]);
+        if pal.is_dark {
+            p.draw_dark_ceramic_tile(mid, draw_side, grey, white);
+        } else {
+            p.stamp_ceramic_morph(&pics.dish, at, draw_side, 1.0, white, [7.0, 7.0, 8.0]);
+            if grey > 0.005 {
+                p.stamp_ceramic_morph(&pics.dish_off, at, draw_side, grey, white, [-3.0, -3.0, -4.0]);
+            }
         }
 
         // 4) Signature 3 anodized burnt-orange acoustic bars OR emerald checkmark morph!
@@ -2439,9 +2660,9 @@ impl Stage {
             let (cx, cy) = (x + (self.layout.cross.0 + shift) * k, y + self.layout.cross.1 * k);
             let (alpha, s) = (cross.clamp(0.0, 1.0), (0.5 + 0.5 * cross) * k);
             let disc = |p: &mut Picture, r: f32, color, alpha, down: f32| p.round([cx - r, cy - r + down, 2.0 * r, 2.0 * r], r, color, alpha);
-            disc(&mut p, CROSS / 2.0 * s + 2.5 * k, SHADE, 0.1 * alpha, 1.2 * k);
-            disc(&mut p, CROSS / 2.0 * s + 1.5 * k, CERAMIC_LIGHT, alpha, 0.0);
-            disc(&mut p, CROSS / 2.0 * s, SLATE, alpha, 0.0);
+            disc(&mut p, CROSS / 2.0 * s + 2.5 * k, pal.shade, 0.1 * alpha, 1.2 * k);
+            disc(&mut p, CROSS / 2.0 * s + 1.5 * k, pal.ceramic_light, alpha, 0.0);
+            disc(&mut p, CROSS / 2.0 * s, pal.slate, alpha, 0.0);
             let d = 3.0 * s;
             p.line((cx - d, cy - d), (cx + d, cy + d), 1.6 * s, WHITE, alpha);
             p.line((cx + d, cy - d), (cx - d, cy + d), 1.6 * s, WHITE, alpha);
@@ -2619,14 +2840,20 @@ mod tests {
 
     #[test]
     fn the_strip_is_white_with_a_soft_shadow() {
-        let (p, mask) = strip(200, 130, [40.0, 12.0, 120.0, 44.0], 1.0, 1.0, 0.0);
+        let light = Palette::for_theme(false);
+        let (p, mask) = strip(200, 130, [40.0, 12.0, 120.0, 44.0], 1.0, 1.0, 0.0, light);
         let px = |x: usize, y: usize| &p.px[(y * 200 + x) * 4..][..4];
         assert_eq!((px(100, 34), mask[34 * 200 + 100]), (&[CERAMIC.2, CERAMIC.1, CERAMIC.0, 255][..], 255));
         // Top porcelain glaze rim is subtly brighter than flat interior
         assert!(px(100, 13)[2] > CERAMIC.0, "top glaze highlight present");
         let (near, far) = (px(100, 60)[3], px(100, 95)[3]);
         assert!((20..110).contains(&near) && far < near && px(3, 3)[3] < 8, "{near} {far}");
-        assert!(strip(20, 20, [0.0, 0.0, 20.0, 20.0], 1.0, 0.0, 0.0).0.px.iter().all(|v| *v == 0));
+        assert!(strip(20, 20, [0.0, 0.0, 20.0, 20.0], 1.0, 0.0, 0.0, light).0.px.iter().all(|v| *v == 0));
+        // Dark charcoal ceramic interior matches dark palette
+        let dark = Palette::for_theme(true);
+        let (dp, _) = strip(200, 130, [40.0, 12.0, 120.0, 44.0], 1.0, 1.0, 0.0, dark);
+        let dpx = &dp.px[(34 * 200 + 100) * 4..][..4];
+        assert_eq!(dpx, &[dark.ceramic.2, dark.ceramic.1, dark.ceramic.0, 255]);
     }
 
     #[test]

@@ -253,7 +253,16 @@ impl App {
     /// The settings are different from now on.
     pub fn changed(&self, now: bool) {
         self.accounts().apply_proxy();
+        self.accounts().apply_appearance();
         let _ = self.orders.send(Order::Changed { now });
+    }
+
+    /// Execute a command text directly (e.g. one-click rerun from recent history in Settings).
+    pub fn run_command(&self, text: String) {
+        let trimmed = text.trim();
+        if !trimmed.is_empty() {
+            self.send(Ev::Typed(Typed::Line(trimmed.to_string())));
+        }
     }
 
     pub fn first_account(&self) {
@@ -450,6 +459,7 @@ pub fn start(guide: bool) -> Result<()> {
         runtime: runtime.handle().clone(),
     });
     app.accounts().apply_proxy();
+    app.accounts().apply_appearance();
     app.speak();
     *app.read.lock().unwrap() = read_text(&app.accounts().0.settings()).unwrap_or_default();
     runtime.spawn(reread(app.clone()));

@@ -2116,7 +2116,7 @@ impl Agent {
             || !self.flights.is_empty() || !t.holding().is_empty() || !self.ink.watch.seen().marks.is_empty() {
             return false;
         }
-        let Some(action) = crate::local::parse(t.since(t.over.0), self.cfg.session.ask_first) else { return false };
+        let Some(action) = crate::local::parse_with_macros(t.since(t.over.0), self.cfg.session.ask_first, &self.cfg.macros) else { return false };
         let heard = t.heard.len();
         let id = self.next_id();
         let basis = Basis { frame: frame.clone(), foreground: self.foreground(), marks: self.ink.watch.rev(), insist: false };
