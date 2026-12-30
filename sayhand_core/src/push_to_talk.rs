@@ -19,7 +19,8 @@ pub enum Hearing {
 }
 
 /// The end of the last word may still be on its way when the key is let go.
-const TAIL: Duration = Duration::from_millis(300);
+/// Streaming offline X-ASR finalizes in ~30ms, so 140ms captures trailing syllable decay without sluggish lag.
+const TAIL: Duration = Duration::from_millis(140);
 /// Nobody says anything in so short a time: the user has only tapped the key.
 const TAP: Duration = Duration::from_millis(400);
 /// Whoever opened the microphone with a button has said all of it when nothing more comes for so long.

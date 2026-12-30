@@ -396,7 +396,7 @@ class StreamingSession:
             with _DECODE_LOCK:
                 if self._kind == "xasr":
                     rec = self._engine[1]
-                    self._stream.accept_waveform(16000, np.zeros(8000, dtype=np.float32))
+                    self._stream.accept_waveform(16000, np.zeros(4800, dtype=np.float32))
                     self._stream.input_finished()
                     while rec.is_ready(self._stream):
                         rec.decode_stream(self._stream)

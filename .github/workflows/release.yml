@@ -47,7 +47,7 @@ jobs:
         shell: pwsh
         run: |
           Push-Location sayhand_core
-          cargo test -- config::tests afterwards::tests vision::tests agent::fast_route_tests ledger::tests accounts::tests settings_window::tests chatgpt::tests uia::tests local::tests start_menu::tests text_fast::tests type_box::tests memory::tests ball::tests ui::tests
+          cargo test -- action::tests config::tests prompts::tests afterwards::tests vision::tests agent::fast_route_tests agent::kept:: agent::forethought::tests ledger::tests accounts::tests settings_window::tests chatgpt::tests uia::tests local::tests start_menu::tests text_fast::tests type_box::tests memory::tests ball::tests ui::tests
           Pop-Location
 
       - name: Run Python offline ASR protocol tests

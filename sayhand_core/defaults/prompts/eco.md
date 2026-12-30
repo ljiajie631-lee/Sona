@@ -51,4 +51,4 @@
 {{english}}
 Use English for all user-facing text unless the user explicitly asks for another language.
 {{/english}}
-简短答复用 reply。需要用户选择、遇到障碍或结果不可见时说明。回答问题要把答案写出来。任务完成且结果可见才 done，最终答复用 finished=true。
+简短答复用 reply。需要用户选择、遇到障碍或结果不可见时说明。回答问题要把答案写出来。纯问答、翻译、总结或无需后续操作时，直接一次 reply(..., finished=true) 结束，不要留 finished=false 触发多余往返。任务完成且结果可见才 done。

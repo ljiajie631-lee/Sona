@@ -664,6 +664,8 @@ struct Known {
     sharp: bool,
     /// Routed to the lightweight fast model (e.g. `gpt-6-luna`) on this turn.
     fast_model: bool,
+    /// Used the ultra-minimal 3-tool text_fast schema (reply / look_closer / done).
+    text_fast: bool,
     /// The newest of the earlier screens.
     page: i32,
     /// Earlier screens went along.
@@ -1989,7 +1991,7 @@ impl Agent {
         (self.task.addressed, self.stopped) = (addressed, false);
         let (id, spent) = (self.next_id(), self.ledger.model());
         self.task.begun.get_or_insert((now, spent));
-        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: false, sharp: true, fast_model: false, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: now };
+        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: false, sharp: true, fast_model: false, text_fast: false, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: now };
         let basis = Basis { frame, foreground: self.foreground(), marks: self.ink.watch.rev(), insist: false };
         self.flights.insert(id, Flight::new(LIVE_APP, basis, known, true, None));
         let size = (1920, 1080);
@@ -2116,7 +2118,37 @@ impl Agent {
             || !self.flights.is_empty() || !t.holding().is_empty() || !self.ink.watch.seen().marks.is_empty() {
             return false;
         }
-        let Some(action) = crate::local::parse_with_macros(t.since(t.over.0), self.cfg.session.ask_first, &self.cfg.macros) else { return false };
+        let words = t.since(t.over.0);
+        if let Some(reply_text) = crate::local::instant_reply(words, self.cfg.lang()) {
+            let heard = t.heard.len();
+            let id = self.next_id();
+            let scale = self.view.scale(frame.display);
+            let (fx, fy) = (frame.x as f32, frame.y as f32);
+            let place = Place { bounds: [fx, fy, fx + frame.w as f32, fy + frame.h as f32], scale };
+            let look = Look::default();
+            let corner = self.free_place(frame, &look, scale);
+            self.replies += 1;
+            let rid = format!("r{}", self.replies);
+            let _ = self.ink.run(Cmd::Put { id: rid, shape: Shape::Text(corner), text: reply_text.clone(), more: false, look, stay: Stay::Short, answer: true, with: None, place });
+            self.we_said(&reply_text);
+            let ms = (reply_text.trim().chars().count() as u32 * 110).clamp(1600, 3600);
+            ui::front(ui::Front::Outcome(ui::Outcome::Reply(ms)));
+            say!("→ 回复：{reply_text}");
+            self.kept.local(self.task.id, heard);
+            self.task.led_to(heard, false);
+            self.task.read = heard;
+            self.task.unseen = None;
+            self.task.again = None;
+            self.task.waiting = None;
+            self.task.ends();
+            self.look = None;
+            self.halted = false;
+            self.dirty = false;
+            self.task.recorded = (heard, self.task.steps.len());
+            self.log.ev("local_reply", json!({"id": id}));
+            return true;
+        }
+        let Some(action) = crate::local::parse_with_macros(words, self.cfg.session.ask_first, &self.cfg.macros) else { return false };
         let heard = t.heard.len();
         let id = self.next_id();
         let basis = Basis { frame: frame.clone(), foreground: self.foreground(), marks: self.ink.watch.rev(), insist: false };
@@ -2224,7 +2256,10 @@ impl Agent {
             crate::text_fast::read_clipboard_safe,
         );
         let text_fast = fast_text.is_some();
-        let uia = if !text_fast && allow_fast && can_look_closer && !crate::uia::wants_vision(recent_words) {
+        let need_uia_boxes = self.cfg.provider.second_look || self.cfg.provider.grounding.is_some();
+        let uia = if !text_fast && allow_fast && can_look_closer && !crate::uia::wants_vision(recent_words)
+            && (need_uia_boxes || crate::uia::might_skip_image(recent_words))
+        {
             crate::uia::scan_foreground([frame.x, frame.y, frame.w as i32, frame.h as i32])
         } else { crate::uia::Snapshot::default() };
         let uia_skip = !text_fast && uia.hwnd as u64 == foreground && foreground == self.foreground()
@@ -2249,8 +2284,9 @@ impl Agent {
             text_fast,
             recent_words,
         );
-        if switch_chain {
-            self.begin_anew(if use_fast { "route to fast model" } else { "escalate to main model" });
+        let schema_changed = self.head.as_ref().is_some_and(|h| h.known.text_fast != text_fast);
+        if switch_chain || schema_changed {
+            self.begin_anew(if schema_changed { "switch text_fast schema" } else if use_fast { "route to fast model" } else { "escalate to main model" });
         }
         let routed_model = use_fast.then(|| self.cfg.provider.fast_model.clone()).flatten();
         let mut views = if looks || skip_image { vec![] } else { self.views(&frame, size) };
@@ -2300,7 +2336,7 @@ impl Agent {
         let told = self.head.as_ref().is_some_and(|h| h.known.clearing);
         let clearing = !told && !looks && self.head.as_ref().is_some_and(|h| h.tokens > full);
         let awaits = why == "next step" && self.task.steps.last().is_some_and(|s| s.text == Action::Wait { on: WaitFor::Screen }.describe());
-        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: !skip_image && !delta, sharp: !skip_image && (!small || self.cfg.provider.small_height == FULL), fast_model: use_fast, page: self.pages.newest(), back: !back.is_empty(), think, open: self.task.open, whole: self.task.whole, awaits, clearing: told || clearing, preferences: self.preferences(), asked: self.looked };
+        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: !skip_image && !delta, sharp: !skip_image && (!small || self.cfg.provider.small_height == FULL), fast_model: use_fast, text_fast, page: self.pages.newest(), back: !back.is_empty(), think, open: self.task.open, whole: self.task.whole, awaits, clearing: told || clearing, preferences: self.preferences(), asked: self.looked };
         let req_model = routed_model.as_deref().unwrap_or(&self.cfg.provider.model);
         self.log.ev("ask", json!({"id": id, "why": why, "heard": self.task.heard.chars().count(), "images": images, "height": size.1, "parts": views.iter().map(|v| v.area).collect::<Vec<_>>(), "film": film.as_ref().map(|f| json!({"looks": f.looks, "size": f.size, "ms": took})), "uia": uia.controls.len(), "uia_ms": uia.ms, "uia_capped": uia.capped, "fast_uia": uia_skip, "text_fast": text_fast, "delta_only": delta, "fast_routed": use_fast, "model": req_model, "screen": frame.display + 1, "think": think,
             "line": conn, "from": self.head.as_ref().map(|h| h.flight), "tokens": self.head.as_ref().map(|h| h.tokens)}));
@@ -2476,7 +2512,7 @@ impl Agent {
         let prev = &self.head.as_ref()?.known.frame;
         if (frame.x, frame.y, frame.w, frame.h) != (prev.x, prev.y, prev.w, prev.h) { return None; }
         let (bounds, ratio) = frame.diff_region(prev)?;
-        if !(0.0005..=0.16).contains(&ratio) { return None; }
+        if !(0.0005..=0.25).contains(&ratio) { return None; }
         let whole = Whole { screen: (frame.w, frame.h), sent, scale: self.view.scale(frame.display) as f64, limit: self.vision.limit() };
         whole.changed(bounds)
     }
@@ -2921,7 +2957,7 @@ impl Agent {
             self.flights.remove(&old);
         }
         let id = self.next_id();
-        let known = Known { task: self.task.id, heard: len, steps: self.task.steps.len(), frame: frame.clone(), full_screen: false, sharp: true, fast_model: false, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: Instant::now() };
+        let known = Known { task: self.task.id, heard: len, steps: self.task.steps.len(), frame: frame.clone(), full_screen: false, sharp: true, fast_model: false, text_fast: false, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: Instant::now() };
         let basis = Basis { frame, foreground: self.foreground(), marks: seen.rev, insist: false };
         self.log.ev("ask", json!({"id": id, "why": "quick", "heard": self.task.heard.chars().count(), "images": 0}));
         let text = self.preferences_text() + &self.task.quick_prompt() + &Self::quick_marks(&seen);
@@ -3610,7 +3646,7 @@ impl Agent {
             Some(_) => "done",
         };
         let made = put.clone().filter(|_| effect.is_some());
-        if why != TIDY && made.is_some() {
+        if why != TIDY && made.is_some() && !(self.cfg.model.eco && matches!(a, Action::Reply { .. })) {
             self.tidy = (TIDY_AFTER.len(), Instant::now());
         }
         let moved = if let Action::MoveMark { id, .. } = &a { Some(id.clone()) } else { put };

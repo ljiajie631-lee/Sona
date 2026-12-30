@@ -1,6 +1,8 @@
 //! Closed, single-intent commands. Never interpret user text as a path, URL or shell argument.
 //! Native actions can only be constructed here; they are not model tools.
 use crate::action::Action;
+use crate::config::Lang;
+use chrono::{Datelike, Local, Timelike};
 use std::collections::BTreeMap;
 use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
@@ -114,6 +116,34 @@ pub fn parse(words: &str, ask_first: bool) -> Option<Action> {
     parse_with_macros(words, ask_first, &BTreeMap::new())
 }
 
+/// Zero-token instant local reply for pure clock/date queries (returns in <1ms without calling any LLM).
+pub fn instant_reply(words: &str, lang: Lang) -> Option<String> {
+    let s = words.trim().trim_end_matches(['。', '！', '!', '.', '？', '?']).trim().to_ascii_lowercase();
+    if s.is_empty() || s.len() > 48 || s.contains(['\n', '\r']) {
+        return None;
+    }
+    let s = ["请问", "请告诉我", "告诉我", "帮我看下", "帮我看看", "帮我查下", "现在"]
+        .iter()
+        .find_map(|p| s.strip_prefix(p))
+        .unwrap_or(&s)
+        .trim();
+    let now = Local::now();
+    let wd_zh = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"][now.weekday().num_days_from_monday() as usize];
+    let wd_en = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][now.weekday().num_days_from_monday() as usize];
+    match s {
+        "几点" | "几点了" | "几点钟" | "什么时间" | "时间" | "几点钟了" | "what time is it" | "what's the time" | "current time" => Some(match lang {
+            Lang::Zh => format!("现在是 {:02}:{:02}（{}月{}日 {}）", now.hour(), now.minute(), now.month(), now.day(), wd_zh),
+            Lang::En => format!("It's {:02}:{:02} ({}, {}-{:02}-{:02})", now.hour(), now.minute(), wd_en, now.year(), now.month(), now.day()),
+        }),
+        "今天几号" | "今天几月几号" | "今天什么日子" | "今天日期" | "今天是几号" | "今天星期几" | "今天周几" | "今天礼拜几" | "星期几" | "周几"
+        | "what date is today" | "what day is it" | "what day is today" | "today's date" => Some(match lang {
+            Lang::Zh => format!("今天是 {}年{}月{}日 {}", now.year(), now.month(), now.day(), wd_zh),
+            Lang::En => format!("Today is {}, {}-{:02}-{:02}", wd_en, now.year(), now.month(), now.day()),
+        }),
+        _ => None,
+    }
+}
+
 /// Parse a closed, single-intent command, optionally expanding a user-defined `[macros]` entry
 /// whose steps must all validate as safe non-recursive `Native` local actions (up to 6 steps).
 pub fn parse_with_macros(words: &str, ask_first: bool, macros: &BTreeMap<String, Vec<String>>) -> Option<Action> {
@@ -143,17 +173,35 @@ pub fn parse_with_macros(words: &str, ask_first: bool, macros: &BTreeMap<String,
         "重做" | "redo" => "ctrl+y",
         "保存" | "save" if !ask_first => "ctrl+s",
         "关闭窗口" | "关掉窗口" | "关闭当前窗口" | "close window" if !ask_first => "alt+f4",
+        "回车" | "按回车" | "press enter" if !ask_first => "enter",
         "新建标签页" | "新标签页" | "new tab" => "ctrl+t",
         "关闭标签页" | "关掉标签页" | "close tab" => "ctrl+w",
         "恢复标签页" | "重新打开标签页" | "reopen tab" => "ctrl+shift+t",
         "下一个标签页" | "切换标签页" | "next tab" => "ctrl+tab",
         "上一个标签页" | "previous tab" => "ctrl+shift+tab",
+        "新建窗口" | "new window" => "ctrl+n",
+        "无痕窗口" | "隐私窗口" | "incognito" => "ctrl+shift+n",
+        "后退" | "返回上一页" | "上一页历史" | "go back" => "alt+left",
+        "前进" | "下一页历史" | "go forward" => "alt+right",
+        "地址栏" | "切到地址栏" | "focus address bar" => "ctrl+l",
+        "页内查找" | "页面查找" | "find on page" => "ctrl+f",
         "刷新" | "刷新页面" | "refresh" => "f5",
+        "全屏" | "退出全屏" | "切换全屏" | "fullscreen" => "f11",
         "放大页面" | "zoom in" => "ctrl+=",
         "缩小页面" | "zoom out" => "ctrl+-",
+        "重置缩放" | "恢复默认大小" | "reset zoom" => "ctrl+0",
+        "往下滚" | "向下滚" | "往下翻" | "往下翻页" | "下一页" | "page down" => "pagedown",
+        "往上滚" | "向上滚" | "往上翻" | "往上翻页" | "上一页" | "page up" => "pageup",
+        "回到顶部" | "滚到顶部" | "跳到顶部" | "scroll to top" => "ctrl+home",
+        "滚到底部" | "跳到底部" | "到底部" | "scroll to bottom" => "ctrl+end",
+        "重命名" | "rename" => "f2",
         "左分屏" | "窗口靠左" | "snap left" => "win+left",
         "右分屏" | "窗口靠右" | "snap right" => "win+right",
         "任务视图" | "多桌面" | "task view" => "win+tab",
+        "切换输入法" | "换输入法" | "switch input" => "win+space",
+        "剪贴板历史" | "打开剪贴板" | "clipboard history" => "win+v",
+        "打开表情" | "表情面板" | "emoji" => "win+.",
+        "通知中心" | "打开通知中心" | "notifications" => "win+n",
         "暂停" | "播放" | "暂停播放" | "播放暂停" | "play pause" => "media_play_pause",
         "下一首" | "下一曲" | "next track" => "media_next",
         "上一首" | "上一曲" | "previous track" => "media_prev",
@@ -173,10 +221,20 @@ pub fn parse_with_macros(words: &str, ask_first: bool, macros: &BTreeMap<String,
         "打开记事本" | "启动记事本" | "打开notepad" | "open notepad" => App("notepad.exe"),
         "打开计算器" | "启动计算器" | "open calculator" => App("calc.exe"),
         "打开画图" | "open paint" => App("mspaint.exe"),
+        "打开控制面板" | "open control panel" => App("control.exe"),
+        "打开命令提示符" | "打开cmd" | "open cmd" => App("cmd.exe"),
         "打开github" | "打开 github" | "open github" => Site("https://github.com/"),
         "打开百度" => Site("https://www.baidu.com/"),
         "打开哔哩哔哩" | "打开b站" => Site("https://www.bilibili.com/"),
+        "打开知乎" => Site("https://www.zhihu.com/"),
+        "打开小红书" => Site("https://www.xiaohongshu.com/"),
+        "打开抖音" => Site("https://www.douyin.com/"),
+        "打开youtube" | "打开油管" | "open youtube" => Site("https://www.youtube.com/"),
+        "打开gmail" | "open gmail" => Site("https://mail.google.com/"),
         "打开chatgpt" | "打开 chatgpt" | "open chatgpt" => Site("https://chatgpt.com/"),
+        "打开claude" | "打开 claude" | "open claude" => Site("https://claude.ai/"),
+        "打开gemini" | "打开 gemini" | "open gemini" => Site("https://gemini.google.com/"),
+        "打开deepseek" | "打开 deepseek" | "open deepseek" => Site("https://chat.deepseek.com/"),
         "锁屏" | "锁定电脑" | "锁定屏幕" | "lock screen" => Lock,
         "静音" | "电脑静音" | "mute" => Mute(true),
         "取消静音" | "解除静音" | "unmute" => Mute(false),
@@ -319,9 +377,14 @@ mod tests {
         for text in ["别打开记事本", "打开记事本然后复制", "打开计算器？", "复制并发送", "打开https://example.org", "打开记事本\n锁屏", "保存", "按回车", "音量调到101", "亮度调到-2", "把亮度调到50;exit", "在设置里搜索字体", "搜索文件", "百度一下Rust然后复制"] {
             assert_eq!(parse(text, true), None, "{text}");
         }
-        for text in ["请帮我打开记事本。", "复制", "切换窗口", "打开 GitHub", "截图", "Lock screen", "音量调低一点", "取消静音", "新建标签页", "关闭标签页", "左分屏", "下一首", "刷新页面"] {
+        for text in ["请帮我打开记事本。", "复制", "切换窗口", "打开 GitHub", "截图", "Lock screen", "音量调低一点", "取消静音", "新建标签页", "关闭标签页", "左分屏", "下一首", "刷新页面", "往下翻", "回到顶部", "切到地址栏", "打开知乎", "打开Gemini", "剪贴板历史"] {
             assert!(parse(text, true).is_some(), "{text}");
         }
+        assert_eq!(parse("按回车", false), Some(Action::Hotkey { keys: "enter".into() }));
+        assert!(instant_reply("现在几点了？", Lang::Zh).is_some_and(|r| r.contains("现在是")));
+        assert!(instant_reply("今天星期几", Lang::Zh).is_some_and(|r| r.contains("星期")));
+        assert!(instant_reply("what time is it?", Lang::En).is_some_and(|r| r.starts_with("It's ")));
+        assert_eq!(instant_reply("帮我查一下北京明天几点下雨", Lang::Zh), None);
         assert_eq!(parse("关闭窗口", true), None, "respects ask_first");
         assert_eq!(parse("关闭窗口", false), Some(Action::Hotkey { keys: "alt+f4".into() }));
         assert_eq!(parse("把亮度调到45%", true), Some(Action::Local(Native::Brightness(Level::Set(45)))));

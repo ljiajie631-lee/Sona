@@ -380,11 +380,20 @@ impl Agent {
             let done = steps.iter().filter(|s| !s.mark && s.result.starts_with(DONE));
             let acts: Vec<String> = done.flat_map(|s| s.acts.iter().filter_map(|a| afterwards::step(a, s.what.as_deref()))).collect();
             let texts = steps.iter().filter(|s| ["take_note(", "reply("].iter().any(|k| s.text.starts_with(k))).filter_map(|s| s.words.clone()).collect();
-            // In Eco mode, skip background `note` LLM summarization for 0-action quick replies.
+            // In Eco mode, skip background `note` LLM summarization for 0-action quick replies,
+            // and record trivial 1-step tasks locally with 0 tokens so Recent History rerun stays instant.
             if self.cfg.model.eco && acts.is_empty() {
                 return;
             }
-            self.put(m, Unwritten::Task(Over::new(from, to, t.called.as_deref(), said, acts, texts, ending)));
+            let over = Over::new(from, to, t.called.as_deref(), said, acts, texts, ending);
+            if self.cfg.model.eco && over.steps.len() <= 1 && over.texts.is_empty() {
+                let summary = memory::both_ends(&hide(said.trim()), 60);
+                if !summary.is_empty() {
+                    let _ = m.record(&over, &summary);
+                }
+                return;
+            }
+            self.put(m, Unwritten::Task(over));
         }
         self.write_up();
     }

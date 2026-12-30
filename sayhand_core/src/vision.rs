@@ -1,7 +1,7 @@
 //! Requests to the model: what is new and a screenshot in, streamed function calls out. They go on one from the other over the
 //! connection of `conversation.rs`. Without it every request stands for itself and brings along all that is known.
 use crate::afterwards::{Over, note, writer};
-use crate::action::{ACT, Action, Fields, WATCH, aside, draws, ends_the_answer, fields, how_to_write, is_step, quick_tools, second_look_tools, steps, tools, wish_tools};
+use crate::action::{ACT, Action, Fields, WATCH, aside, draws, ends_the_answer, fields, how_to_write, is_step, quick_tools, second_look_tools, steps, text_fast_tools, tools, wish_tools};
 use crate::auth::Auth;
 use crate::config::{Api, Provider};
 use crate::executor::{Closer, Seen};
@@ -603,8 +603,23 @@ impl Vision {
         }
         input.push(json!({"role": "user", "content": content}));
         let case = a.task_case.unwrap_or(self.case);
-        set("instructions", json!(self.prompts.main(case)));
-        set("tools", tools(&self.prompts, case));
+        if a.text_fast {
+            set("instructions", json!(self.prompts.text_fast(case.english)));
+            set("tools", text_fast_tools(&self.prompts, case.parts || case.small));
+        } else {
+            set("instructions", json!(self.prompts.main(case)));
+            set("tools", tools(&self.prompts, case));
+        }
+        if remembers && self.auth.plan().is_none() {
+            let bucket = if a.text_fast {
+                format!("sona:tf:{model}")
+            } else if case.compact {
+                format!("sona:eco:{}:{}:{model}", !case.omit_marks as u8, !case.omit_history as u8)
+            } else {
+                format!("sona:std:{model}")
+            };
+            set("prompt_cache_key", json!(bucket));
+        }
         set("input", json!(input));
         b
     }
@@ -1762,6 +1777,22 @@ mod tests {
         let body = vision.body(&fast_ask, &Pictures::default());
         assert_eq!(body["model"], json!("gpt-6-luna"));
         let normal_ask = Ask { model: None, ..fast_ask };
-        assert_eq!(vision.body(&normal_ask, &Pictures::default())["model"], json!("gpt-6.1-terra"));
+        let normal_body = vision.body(&normal_ask, &Pictures::default());
+        assert_eq!(normal_body["model"], json!("gpt-6.1-terra"));
+        assert_eq!(normal_body["prompt_cache_key"], json!("sona:std:gpt-6.1-terra"));
+
+        let tf_ask = Ask {
+            frame: Some(Arc::new(crate::frame::tests::flat(64, 36, 9))),
+            size: (768, 480),
+            skip_image: true,
+            text_fast: true,
+            model: Some("gpt-6-luna".into()),
+            ..Ask::quick("翻译一下剪贴板".into(), (false, false))
+        };
+        let tf_body = vision.body(&tf_ask, &Pictures::default());
+        let tf_tools: Vec<_> = tf_body["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(tf_tools, ["reply", "look_closer", "done"]);
+        assert_eq!(tf_body["prompt_cache_key"], json!("sona:tf:gpt-6-luna"));
+        assert!(tf_body["instructions"].as_str().unwrap().len() < 300);
     }
 }

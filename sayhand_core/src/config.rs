@@ -641,6 +641,30 @@ impl Config {
                 p.keep_tokens = p.keep_tokens.min(24_000);
             }
         }
+        // Tighten screenshot upload size, settle windows, and pointer/typing pace unless explicitly customized.
+        let ds = Screen::default();
+        if self.screen.jpeg_quality == ds.jpeg_quality {
+            self.screen.jpeg_quality = 72;
+        }
+        if self.screen.quiet_ms == ds.quiet_ms {
+            self.screen.quiet_ms = 100;
+        }
+        if self.screen.first_change_ms == ds.first_change_ms {
+            self.screen.first_change_ms = 240;
+        }
+        if self.screen.max_settle_ms == ds.max_settle_ms {
+            self.screen.max_settle_ms = 1100;
+        }
+        let dm = Mouse::default();
+        if self.mouse.fast_ms == dm.fast_ms {
+            self.mouse.fast_ms = [90.0, 130.0, 260.0];
+        }
+        if self.mouse.in_a_row_ms == dm.in_a_row_ms {
+            self.mouse.in_a_row_ms = [60.0, 95.0, 180.0];
+        }
+        if self.keyboard.letter_ms == Keyboard::default().letter_ms {
+            self.keyboard.letter_ms = 8;
+        }
     }
 
     /// From now on this one hears the user. `always`: also while no key is held.

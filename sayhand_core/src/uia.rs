@@ -139,13 +139,44 @@ pub fn is_pure_command(text: &str) -> bool {
     ZH_PREFIX.iter().any(|p| t.starts_with(p)) || EN_PREFIX.iter().any(|p| lower.starts_with(p))
 }
 
+/// Strip common polite spoken prefixes so UIA fast-path matches natural speech ("帮我点一下保存").
+fn strip_polite_prefix(s: &str) -> &str {
+    ["请帮我", "帮我", "麻烦帮我", "麻烦", "帮忙", "请", "please "]
+        .iter()
+        .find_map(|p| s.strip_prefix(p))
+        .unwrap_or(s)
+        .trim_start()
+}
+
+/// Fast zero-COM pre-check: can `user_text` possibly qualify for UIA 0-screenshot skipping?
+/// Lets vision-only turns skip the synchronous 65ms COM UIA tree scan entirely when no second_look is needed.
+pub fn might_skip_image(user_text: &str) -> bool {
+    if wants_vision(user_text) {
+        return false;
+    }
+    let raw = user_text.trim().to_lowercase();
+    if raw.is_empty() || raw.chars().count() > 40 || raw.contains(['\n', '？', '?']) {
+        return false;
+    }
+    let lower = strip_polite_prefix(&raw);
+    const PREFIXES: &[&str] = &[
+        "点", "点击", "点一下", "按一下", "双击", "右键", "选择", "选中", "勾选", "取消勾选",
+        "打开", "切换到", "按", "全选", "复制", "粘贴", "撤销", "重做",
+        "往下滚", "往上滚", "向下滚", "向上滚", "往下翻", "往上翻", "输入", "打字",
+        "click ", "double click ", "right click ", "select ", "open ", "check ", "toggle ",
+        "press ", "copy", "paste", "undo", "redo", "scroll down", "scroll up", "type ",
+    ];
+    PREFIXES.iter().any(|p| lower.starts_with(p))
+}
+
 /// Decide whether this turn can safely run through the zero-image UIA text fast-path.
 pub fn should_skip_image(eco: bool, can_look_closer: bool, user_text: &str, snap: &Snapshot, allow_fast: bool) -> bool {
     if !eco || !can_look_closer || !allow_fast || wants_vision(user_text) {
         return false;
     }
     if snap.hwnd == 0 || snap.controls.is_empty() { return false; }
-    let lower = user_text.trim().to_lowercase();
+    let raw = user_text.trim().to_lowercase();
+    let lower = strip_polite_prefix(&raw);
     let direct = [
         "点", "点击", "点一下", "按一下", "双击", "右键", "选择", "选中", "勾选", "取消勾选",
         "打开", "切换到", "click ", "double click ", "right click ", "select ", "open ", "check ", "toggle ", "press ",
@@ -153,12 +184,12 @@ pub fn should_skip_image(eco: bool, can_look_closer: bool, user_text: &str, snap
     .iter()
     .any(|p| lower.starts_with(p));
     let named = direct && snap.controls.iter().any(|c| c.role != "Doc" && !c.name.is_empty() && lower.contains(&c.name.to_lowercase()));
-    let keyboard = is_pure_command(&lower) && ["按", "全选", "复制", "粘贴", "撤销", "重做", "press ", "copy", "paste", "undo", "redo"].iter().any(|p| lower.starts_with(p));
+    let keyboard = is_pure_command(lower) && ["按", "全选", "复制", "粘贴", "撤销", "重做", "press ", "copy", "paste", "undo", "redo"].iter().any(|p| lower.starts_with(p));
     let scroll = ["往下滚", "往上滚", "向下滚", "向上滚", "往下翻", "往上翻", "scroll down", "scroll up"].iter().any(|p| lower.starts_with(p));
     let focused_input = ["输入", "打字", "type "].iter().any(|p| lower.starts_with(p))
         && snap.controls.iter().any(|c| c.role == "Input" && c.focused);
-    let standalone = matches!(lower.as_str(), "打开记事本" | "打开计算器" | "open notepad" | "open calculator");
-    lower.chars().count() <= 40 && !lower.contains(['\n', '？', '?']) &&
+    let standalone = matches!(lower, "打开记事本" | "打开计算器" | "open notepad" | "open calculator");
+    raw.chars().count() <= 40 && !raw.contains(['\n', '？', '?']) &&
         ((snap.controls.len() >= RICH_THRESHOLD && named) || keyboard || scroll || focused_input || standalone)
 }
 
@@ -442,6 +473,11 @@ mod tests {
         let sparse = sample_snap(1);
 
         assert!(should_skip_image(true, true, "点一下设置", &rich, true));
+        assert!(should_skip_image(true, true, "帮我点一下设置", &rich, true));
+        assert!(should_skip_image(true, true, "请帮我输入 hello world", &rich, true));
+        assert!(might_skip_image("帮我点一下设置"));
+        assert!(!might_skip_image("分析这份报告"));
+        assert!(!might_skip_image("看看屏幕上写了什么"));
         assert!(should_skip_image(true, true, "打开记事本", &sparse, true));
         assert!(should_skip_image(true, true, "按 Ctrl+S 保存", &sparse, true));
         assert!(should_skip_image(true, true, "输入 hello world", &rich, true));

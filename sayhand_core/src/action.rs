@@ -585,6 +585,7 @@ fn eco_desc(name: &str) -> Option<&'static str> {
         "remember" => "记住或修改用户长期偏好",
         "ask_confirm" => "不可逆操作前请求用户确认",
         "reply" => "向用户展示简短文字答复",
+        "reply_finished" => "答复后即可结束任务时必须填 true，避免多余往返",
         "done" => "任务已完成",
         "act_erase" => "擦除屏幕标注",
         "stay" => "停留时长",
@@ -712,9 +713,35 @@ pub fn tools(p: &Prompts, case: Case) -> Value {
     if case.ask_first {
         all.push(f("ask_confirm", json!({"what": string})));
     }
+    let finished = if case.compact { json!({"type": "boolean", "description": desc("reply_finished")}) } else { json!({"type": "boolean"}) };
     all.push(f("reply", json!({"x": maybe, "y": maybe, "size": size, "color": color, "plate": plate, "stay": stay,
-        "text": {"type": "string", "description": desc("reply_text")}, "finished": {"type": "boolean"}})));
+        "text": {"type": "string", "description": desc("reply_text")}, "finished": finished})));
     all.push(f("done", json!({})));
+    json!(all)
+}
+
+/// Ultra-minimal tool set for zero-screenshot clipboard & pure-Q&A Eco turns (`text_fast`).
+/// Cuts fixed tool-schema prefix tokens by ~80% while keeping `look_closer` as an escape hatch.
+pub fn text_fast_tools(_p: &Prompts, can_look_closer: bool) -> Value {
+    let maybe = json!({"type": ["integer", "null"]});
+    let color = json!({"type": "string", "enum": annotate::COLORS});
+    let plate = json!({"type": "string", "enum": annotate::PLATES});
+    let size = json!({"type": "string", "enum": annotate::SIZES});
+    let stay = json!({"type": "string", "enum": annotate::STAYS, "description": "停留时长"});
+    let f = |name: &str, description: &str, props: Value| {
+        let required: Vec<_> = props.as_object().unwrap().keys().cloned().collect();
+        json!({"type": "function", "name": name, "description": description, "strict": true,
+            "parameters": {"type": "object", "properties": props, "required": required, "additionalProperties": false}})
+    };
+    let mut all = vec![f("reply", "向用户展示简短文字答复", json!({
+        "x": maybe, "y": maybe, "size": size, "color": color, "plate": plate, "stay": stay,
+        "text": {"type": "string", "description": "回复正文"},
+        "finished": {"type": "boolean", "description": "答复后即可结束任务时必须填 true"}
+    }))];
+    if can_look_closer {
+        all.push(f("look_closer", "确实需要查看屏幕画面时请求整屏截图", json!({})));
+    }
+    all.push(f("done", "任务已完成", json!({})));
     json!(all)
 }
 
@@ -852,6 +879,16 @@ mod tests {
             let all = tools(&Prompts::default(), Case { short_wait: short, ..Case::default() }).to_string();
             assert!(!all.contains("{first}") && !all.contains("{most}") && all.contains(if short { "大约 0.8 秒" } else { "大约 1.5 秒" }));
         }
+    }
+
+    #[test]
+    fn text_fast_tools_is_minimal_and_keeps_look_closer_escape() {
+        let p = &Prompts::default();
+        let full = tools(p, Case { compact: true, omit_marks: true, omit_history: true, small: true, ..Case::default() }).to_string();
+        let tf = text_fast_tools(p, true);
+        let names: Vec<_> = tf.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["reply", "look_closer", "done"]);
+        assert!(tf.to_string().len() * 3 < full.len(), "text_fast schema should be <1/3 of full eco schema: {} vs {}", tf.to_string().len(), full.len());
     }
 
     #[test]
