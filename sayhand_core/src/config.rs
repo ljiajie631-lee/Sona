@@ -490,7 +490,7 @@ impl Config {
 
     /// Cache-friendly batch image pruning window `(keep_recent, batch_size)` for client-side histories.
     pub fn image_window(&self) -> (usize, usize) {
-        if self.model.eco { (2, 4) } else { (4, 6) }
+        if self.model.eco { (1, 3) } else { (4, 6) }
     }
 
     /// The language the user reads.
@@ -663,7 +663,7 @@ impl Config {
             self.mouse.in_a_row_ms = [60.0, 95.0, 180.0];
         }
         if self.keyboard.letter_ms == Keyboard::default().letter_ms {
-            self.keyboard.letter_ms = 8;
+            self.keyboard.letter_ms = 4;
         }
     }
 
@@ -1478,7 +1478,8 @@ mod tests {
         let gpt = read("[model]\neco = true\n").unwrap();
         assert!(gpt.model.eco && gpt.provider.eco);
         assert_eq!((gpt.model.max_parallel, gpt.model.hedge_ms, gpt.provider.tier.as_str(), gpt.provider.small_height, gpt.provider.keep_tokens), (1, ECO_HEDGE_MS, STANDARD, ECO_OPENAI_HEIGHT, 18_000));
-        assert_eq!(gpt.image_window(), (2, 4));
+        assert_eq!(gpt.image_window(), (1, 3));
+        assert_eq!((gpt.screen.jpeg_quality, gpt.screen.quiet_ms, gpt.keyboard.letter_ms), (72, 100, 4));
 
         let ds = read("[model]\nprovider = \"deepseek\"\neco = true\n[provider.deepseek]\nspeed = \"fast\"\nhalves = true\nsecond_look_times = 3\n").unwrap();
         assert!(ds.provider.eco && ds.provider.one_by_one() && !ds.provider.twice && !ds.provider.ahead && !ds.provider.halves);

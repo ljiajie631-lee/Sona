@@ -255,8 +255,13 @@ struct Call {
     args: String,
     aimed: bool,
     sent: bool,
+    /// Bytes of `type_text` already streamed out to Windows while the model is still writing (FlashCUA technique).
+    typed_bytes: usize,
     grown: Option<Action>,
 }
+
+/// Minimum newly arrived characters (excluding 1-char tail guard) before emitting a streaming `type_text` chunk.
+const STREAM_TYPE_MIN_CHARS: usize = 10;
 
 /// Puts the function calls of one answer together while they stream in.
 #[derive(Default)]
@@ -308,7 +313,7 @@ impl Reader {
                 self.all.push((s("call_id"), s("name")));
                 // a wish of the user counts wherever it stands
                 if !self.over() || aside(&s("name")) {
-                    self.calls.push(Call { item: s("id"), id: s("call_id"), name: s("name"), args: String::new(), aimed: false, sent: false, grown: None });
+                    self.calls.push(Call { item: s("id"), id: s("call_id"), name: s("name"), args: String::new(), aimed: false, sent: false, typed_bytes: 0, grown: None });
                     if self.calls.len() > 1 {
                         on(ModelEv::Coming);
                     }
@@ -352,7 +357,7 @@ impl Reader {
                         if self.over() && !aside(&name) {
                             continue;
                         }
-                        self.calls.push(Call { item, id: call.clone(), name, args: String::new(), aimed: false, sent: false, grown: None });
+                        self.calls.push(Call { item, id: call.clone(), name, args: String::new(), aimed: false, sent: false, typed_bytes: 0, grown: None });
                         self.calls.len() - 1
                     }
                 };
@@ -387,9 +392,38 @@ impl Reader {
             on(ModelEv::Aim { x, y });
         }
         if !c.sent {
+            // FlashCUA-style streaming typing: emit completed UTF-8 text chunks as soon as enough arrives
+            // while the model is still writing long `type_text` arguments.
+            if c.name == "type_text"
+                && !finished
+                && !f.contains_key("text")
+                && let Some((k, Value::String(partial))) = &all.open
+                && k == "text"
+                && partial.len() > c.typed_bytes
+                && partial.is_char_boundary(c.typed_bytes)
+            {
+                let rest = &partial[c.typed_bytes..];
+                let safe_end = rest.char_indices().last().map_or(0, |(idx, _)| idx);
+                let chunk = &rest[..safe_end];
+                if chunk.chars().count() >= STREAM_TYPE_MIN_CHARS {
+                    c.typed_bytes += chunk.len();
+                    on(ModelEv::Call { action: Action::Type { text: chunk.into() }, call: c.id.clone(), target: None });
+                }
+            }
             let read = Action::from_fields(&c.name, f).or_else(|| lenient.then(|| Action::mended(&c.name, f))?);
             match read.filter(|a| !lenient || *a != Action::LookCloser { part: None }) {
                 // these have no fields, so only trust them once their (empty) arguments are complete
+                Some(Action::Type { text }) if c.typed_bytes > 0 => {
+                    c.sent = true;
+                    let tail = if text.len() > c.typed_bytes && text.is_char_boundary(c.typed_bytes) {
+                        &text[c.typed_bytes..]
+                    } else {
+                        ""
+                    };
+                    if !tail.is_empty() {
+                        on(ModelEv::Call { action: Action::Type { text: tail.into() }, call: c.id.clone(), target: None });
+                    }
+                }
                 Some(action) if finished || !matches!(action, Action::Done | Action::LookCloser { .. } | Action::Release | Action::Remember) => {
                     c.sent = true;
                     on(ModelEv::Call { action, call: c.id.clone(), target: Target::of(&c.name, &all) });
@@ -1794,5 +1828,27 @@ mod tests {
         assert_eq!(tf_tools, ["reply", "look_closer", "done"]);
         assert_eq!(tf_body["prompt_cache_key"], json!("sona:tf:gpt-6-luna"));
         assert!(tf_body["instructions"].as_str().unwrap().len() < 300);
+    }
+
+    #[test]
+    fn streaming_type_text_dispatches_chunks_before_done_without_duplication() {
+        let msg = "你好，明天上午十点我们在三号会议室同步 \"Sona\" 进度\n请准时参加！";
+        let args = json!({"text": msg}).to_string();
+        let mut r = Reader::default();
+        let mut chunks: Vec<String> = vec![];
+        let take = |e: ModelEv, out: &mut Vec<String>| {
+            if let ModelEv::Call { action: Action::Type { text }, call, .. } = e {
+                assert_eq!(call, "call_0");
+                out.push(text);
+            }
+        };
+        r.feed(&json!({"type": "response.output_item.added", "item": {"type": "function_call", "id": "fc_0", "call_id": "call_0", "name": "type_text"}}), &mut |e| take(e, &mut chunks)).unwrap();
+        let chars: Vec<char> = args.chars().collect();
+        for piece in chars.chunks(3) {
+            r.feed(&json!({"type": "response.function_call_arguments.delta", "item_id": "fc_0", "delta": piece.iter().collect::<String>()}), &mut |e| take(e, &mut chunks)).unwrap();
+        }
+        assert!(chunks.len() >= 2, "expected multiple streamed chunks before done, got: {chunks:?}");
+        r.feed(&json!({"type": "response.function_call_arguments.done", "item_id": "fc_0", "arguments": args}), &mut |e| take(e, &mut chunks)).unwrap();
+        assert_eq!(chunks.concat(), msg);
     }
 }

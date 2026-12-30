@@ -5,6 +5,7 @@
 ## 致谢与核心借鉴
 
 - **[Lenfaa/SayHand v0.3.0](https://github.com/Lenfaa/SayHand)**（作者：**Lenfaa**，MIT License，Copyright (c) 2026 Lenfaa，完整许可见 `notices/sayhand-LICENSE.txt` 与 `sayhand_core/LICENSE`）：Sona 的 Windows 原生 Rust 视觉桌面操控内核（`sayhand_core/`）、非独占虚拟指针（`pointer_lease`）、局部像素复核、精确点击与 WebView2 设置桥接均基于并借鉴自 SayHand。Sona 在其基础上独立重塑了暖白陶瓷三杠品牌视觉、陶瓷本体无缝延展灵动岛、真实麦克风音量驱动的 9 态动效、原创非对称暖白单色设置页、实时悬浮窗缩放、Token 省流架构及本地离线语音接入。
+- **[Pranjal2041/FlashCUA](https://github.com/Pranjal2041/FlashCUA)**（作者：**Pranjal Aggarwal & Sean Welleck，CMU L3 Lab**，Apache-2.0 License）：Sona 的 Windows 高精度可等待定时器短休眠（`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`）、原子化 UTF-16 代理对 `SendInput` 键入、长文本流式边生成边打字（Streaming `type_text`）及客户端历史截图紧缩策略参考并借鉴了 FlashCUA 的实时桌面操控设计思路（全部由 Sona 用 Rust 独立实现）。
 
 ## 文件归属
 

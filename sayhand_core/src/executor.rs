@@ -363,7 +363,7 @@ fn may_open(keys: &str) -> bool {
 }
 
 fn nap(ms: u64) {
-    std::thread::sleep(Duration::from_millis(ms));
+    crate::input::sleep_precise(Duration::from_millis(ms));
 }
 
 impl Executor {
@@ -500,7 +500,7 @@ impl Executor {
             if enough(self) {
                 return Ok(true);
             }
-            std::thread::sleep(left.min(Duration::from_millis(5)));
+            crate::input::sleep_precise(left.min(Duration::from_millis(5)));
         }
     }
 
@@ -812,7 +812,8 @@ impl Executor {
             return f(self);
         }
         self.lease.begin(|| self.body.cursor(), LOAN);
-        let r = Self::sent(self.body.move_to(to.0, to.1)).and_then(|_| f(self));
+        let moved = if self.body.cursor() == to { true } else { self.body.move_to(to.0, to.1) };
+        let r = Self::sent(moved).and_then(|_| f(self));
         self.free();
         if park && r.is_ok() {
             self.lease.park();
@@ -961,6 +962,7 @@ impl Executor {
         match a {
             Action::Hotkey { keys } if has_win(keys) => Settle { first: self.settle.first.max(ms(1000)), ..self.settle },
             Action::Hotkey { keys } if may_open(keys) => self.settle,
+            Action::Type { .. } => Settle { first: self.settle.first.min(ms(30)), quiet: self.settle.quiet.min(ms(20)), max: self.settle.max.min(ms(80)) },
             _ => Settle { first: self.settle.first.min(ms(150)), quiet: self.settle.quiet.min(ms(50)), max: self.settle.max.min(ms(400)) },
         }
     }
@@ -1106,14 +1108,14 @@ impl Executor {
     }
 
     fn type_text(&mut self, gen_: u64, text: &str) -> Result<(), Kind> {
-        let gap = if self.search { self.letter.max(12) } else { self.letter };
+        let gap = if self.search { self.letter.max(10) } else { self.letter };
         for (i, c) in text.replace("\r\n", "\n").chars().enumerate() {
             self.live(gen_).map_err(|_| Kind::Aborted { typed: i })?;
             self.last_press = Instant::now();
             let ok = match c {
                 '\n' | '\r' => self.body.key(ENTER, true) && self.body.key(ENTER, false),
                 '\t' => self.body.key(TAB, true) && self.body.key(TAB, false),
-                c => c.encode_utf16(&mut [0; 2]).iter().all(|&u| self.body.unicode(u)),
+                c => self.body.unicode_char(c),
             };
             Self::sent(ok)?;
             nap(gap);

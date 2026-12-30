@@ -7,7 +7,11 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, POINT};
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::SystemInformation::GetTickCount;
-use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+use windows::Win32::System::Threading::{
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcess, INFINITE, OpenProcess,
+    OpenProcessToken, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    SetWaitableTimerEx, TIMER_ALL_ACCESS, WaitForSingleObject,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::{
     GA_ROOT, GetAncestor, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, SM_CXVIRTUALSCREEN,
@@ -30,6 +34,11 @@ pub trait InputSink: Send {
     fn button(&mut self, b: Button, down: bool) -> bool;
     fn key(&mut self, vk: u16, down: bool) -> bool;
     fn unicode(&mut self, unit: u16) -> bool;
+    /// Send a full Unicode scalar value (including UTF-16 surrogate pairs) in one atomic step.
+    fn unicode_char(&mut self, c: char) -> bool {
+        let mut buf = [0u16; 2];
+        c.encode_utf16(&mut buf).iter().all(|&u| self.unicode(u))
+    }
     fn wheel(&mut self, delta: i32) -> bool;
     /// Identity of the window that would receive keys now.
     fn foreground(&self) -> u64;
@@ -193,6 +202,51 @@ pub fn tell(keys: &[(u16, bool)]) -> bool {
     send(&keys.iter().map(|&(vk, down)| pressed(vk, down, USERS)).collect::<Vec<_>>())
 }
 
+/// Sub-millisecond sleep via Windows 10/11 high-resolution waitable timer (same technique as FlashCUA),
+/// avoiding Windows' default 15.6ms timer-tick rounding during clicks/typing without global `timeBeginPeriod` idle drain.
+pub fn sleep_precise(dur: Duration) {
+    if dur.is_zero() {
+        return;
+    }
+    // For longer sleeps (> 40ms) standard sleep is already accurate enough.
+    if dur > Duration::from_millis(40) {
+        std::thread::sleep(dur);
+        return;
+    }
+    struct Timer(HANDLE);
+    impl Drop for Timer {
+        fn drop(&mut self) {
+            if !self.0.is_invalid() {
+                unsafe { let _ = CloseHandle(self.0); }
+            }
+        }
+    }
+    thread_local! {
+        static HI_TIMER: Timer = Timer(unsafe {
+            CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0)
+                .unwrap_or_default()
+        });
+    }
+    let ok = HI_TIMER.with(|t| {
+        if t.0.is_invalid() {
+            return false;
+        }
+        // Negative relative due time in 100-nanosecond intervals.
+        let due = -((dur.as_nanos() / 100).clamp(1, i64::MAX as u128) as i64);
+        unsafe {
+            if SetWaitableTimerEx(t.0, &due, 0, None, None, None, 0).is_ok() {
+                let _ = WaitForSingleObject(t.0, INFINITE);
+                true
+            } else {
+                false
+            }
+        }
+    });
+    if !ok {
+        std::thread::sleep(dur);
+    }
+}
+
 /// Absolute coordinates run from 0 to 65535 over the whole virtual desktop.
 fn normalized(v: i32, origin: i32, size: i32) -> i32 {
     (((v - origin) as f64 + 0.5) * 65536.0 / size.max(1) as f64) as i32
@@ -220,7 +274,7 @@ impl InputSink for RealInput {
             if t.elapsed() > Duration::from_millis(20) {
                 return false;
             }
-            std::thread::sleep(Duration::from_millis(1));
+            sleep_precise(Duration::from_micros(500));
         }
         true
     }
@@ -251,6 +305,19 @@ impl InputSink for RealInput {
 
     fn unicode(&mut self, unit: u16) -> bool {
         send(&[keyboard(0, unit, KEYEVENTF_UNICODE, 0), keyboard(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0)])
+    }
+
+    fn unicode_char(&mut self, c: char) -> bool {
+        let mut buf = [0u16; 2];
+        let units = c.encode_utf16(&mut buf);
+        let mut events = [INPUT::default(); 4];
+        let mut n = 0;
+        for &u in units.iter() {
+            events[n] = keyboard(0, u, KEYEVENTF_UNICODE, 0);
+            events[n + 1] = keyboard(0, u, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0);
+            n += 2;
+        }
+        send(&events[..n])
     }
 
     fn wheel(&mut self, delta: i32) -> bool {
@@ -363,5 +430,17 @@ mod tests {
                 assert_eq!(back, v, "origin {origin} size {size}");
             }
         }
+    }
+
+    #[test]
+    fn high_resolution_sleep_beats_default_15ms_tick() {
+        // 5 consecutive 3ms waits would take ~78ms under Windows' 15.6ms default tick;
+        // with CREATE_WAITABLE_TIMER_HIGH_RESOLUTION they should finish well under 45ms.
+        let t0 = Instant::now();
+        for _ in 0..5 {
+            sleep_precise(Duration::from_millis(3));
+        }
+        let elapsed = t0.elapsed();
+        assert!(elapsed >= Duration::from_millis(12) && elapsed < Duration::from_millis(45), "5x3ms took {elapsed:?}");
     }
 }
