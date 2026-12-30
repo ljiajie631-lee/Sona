@@ -308,6 +308,10 @@ unsafe extern "system" fn key_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
         let injected = k.flags.0 & (LLKHF_INJECTED.0 | LLKHF_LOWER_IL_INJECTED.0) != 0;
         let down = matches!(w.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         // what we say in the user's name was dealt with when they pressed it
+        if !injected && down {
+            use crate::memory::continuity::teaching;
+            if k.vkCode == 0x1B { teaching::cancel(); } else { teaching::takeover(); }
+        }
         let ours = injected && k.dwExtraInfo == crate::input::USERS;
         let (hide, tell) = STATE.with_borrow_mut(|s| {
             let (Some((core, sink)), false) = (s, ours) else { return (false, vec![]) };
@@ -369,6 +373,14 @@ unsafe extern "system" fn mouse_proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT
             core.on_our_menu = matches!(ev, Mouse::Button(0 | 1, true)) && crate::type_box::is_open() && crate::type_box::menu_at(m.pt.x, m.pt.y);
             core.clicked(ev, injected, now).into_iter().for_each(&mut *sink);
             let (g, v) = core.mouse(ev, (m.pt.x, m.pt.y), injected, now);
+            if !injected {
+                use crate::memory::continuity::teaching;
+                match ev {
+                    Mouse::Button(0, true) if matches!(g, Some(GuardEv::Takeover(Touch::Button, Some(_)))) => teaching::click(m.pt.x, m.pt.y),
+                    Mouse::Button(_, true) | Mouse::Wheel => teaching::takeover(),
+                    _ => {}
+                }
+            }
             if let Some(g) = g {
                 sink(g);
             }

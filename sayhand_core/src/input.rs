@@ -69,7 +69,7 @@ pub trait InputSink: Send {
 }
 
 /// Lower-case path of the program that owns a window, or "".
-fn program_of(w: HWND) -> String {
+pub(crate) fn program_of(w: HWND) -> String {
     unsafe {
         let mut pid = 0;
         GetWindowThreadProcessId(w, Some(&mut pid));

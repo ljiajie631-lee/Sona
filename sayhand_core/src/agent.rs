@@ -1083,6 +1083,16 @@ pub struct Agent {
     warmed: Instant,
     /// What is kept about the user.
     kept: Kept,
+    /// Only the live Agent::run loop mirrors busy state to teaching::AGENT_BUSY.
+    sync_teaching: bool,
+}
+
+impl Drop for Agent {
+    fn drop(&mut self) {
+        if self.sync_teaching {
+            crate::memory::continuity::teaching::set_agent_busy(false);
+        }
+    }
 }
 
 pub struct Parts {
@@ -1219,6 +1229,21 @@ impl Agent {
             chatter: None,
             warmed: now,
             kept: Kept::new(memory),
+            sync_teaching: false,
+        }
+    }
+
+    pub(super) fn busy_for_teaching(&self) -> bool {
+        self.practice
+            || !self.opts.execute
+            || self.acting.is_some()
+            || self.confirm.is_some()
+            || !self.flights.is_empty()
+    }
+
+    pub(super) fn sync_teaching_guard(&self) {
+        if self.sync_teaching {
+            crate::memory::continuity::teaching::set_agent_busy(self.busy_for_teaching());
         }
     }
 
@@ -1249,6 +1274,8 @@ impl Agent {
     }
 
     pub async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Ev>) {
+        self.sync_teaching = true;
+        self.sync_teaching_guard();
         let t0 = Instant::now();
         let mut tick = tokio::time::interval(Duration::from_millis(40));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1519,6 +1546,7 @@ impl Agent {
     }
 
     fn show_bar(&mut self) {
+        self.sync_teaching_guard();
         if ui::has_front() {
             let face = self.face();
             if face != self.face {
@@ -2162,6 +2190,10 @@ impl Agent {
     }
 
     fn ask(&mut self, why: &'static str) {
+        if crate::memory::continuity::teaching::busy() {
+            self.put_off = None;
+            return;
+        }
         let looks = after_marks(why);
         // while the user has the mouse, the model may still draw along with what they say
         let along = self.along(why);
@@ -4327,6 +4359,7 @@ impl Agent {
             GuardEv::Front(_) => {}
             GuardEv::Again => self.try_again(),
             GuardEv::Stop => {
+                crate::memory::continuity::teaching::cancel();
                 self.talks.clear();
                 self.stop_task(HOTKEY_STOP);
                 self.ink.post(Cmd::Erase { which: annotate::Which::All });
@@ -4334,6 +4367,7 @@ impl Agent {
                 say!("■ 已停止");
             }
             GuardEv::Halt => {
+                crate::memory::continuity::teaching::cancel();
                 self.talks.clear();
                 self.stop_task(PRESSED_STOP);
                 // the end of a sentence that was still on its way does not start anything again
@@ -4494,6 +4528,7 @@ impl Agent {
     }
 
     fn on_tick(&mut self) {
+        self.sync_teaching_guard();
         let now = Instant::now();
         self.show(now);
         if let Some((why, said)) = self.vision.fast().news() {

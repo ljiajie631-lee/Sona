@@ -10,6 +10,8 @@ use std::{
 
 #[path = "recall.rs"]
 mod recall;
+#[path = "teaching.rs"]
+pub(crate) mod teaching;
 pub(crate) use recall::Evidence;
 static LOCK: Mutex<()> = Mutex::new(());
 const FILE: &str = "continuity.v1.bin";
@@ -23,6 +25,8 @@ struct Vault {
     next: u64,
     active: Option<u64>,
     entries: Vec<Entry>,
+    #[serde(default)]
+    skills: Vec<teaching::Skill>,
 }
 #[derive(Serialize, Deserialize)]
 struct Entry {
@@ -166,6 +170,7 @@ impl Vault {
             "erase" => {
                 self.manual = true;
                 self.entries.clear();
+                self.skills.clear();
                 self.active = None
             }
             "reset" => {
@@ -222,14 +227,28 @@ impl Memory {
         Ok(v)
     }
     pub(crate) fn panel(&self, op: &str, id: u64, s: &str) -> Result<Value> {
+        if matches!(op, "teach" | "correct" | "runSkill") {
+            self.skill_command(op, s)?;
+        }
+        if op == "stopSkill" {
+            teaching::cancel();
+        }
         let v = self.vault(|v| {
-            if op == "list" {
+            if op == "deleteSkill" {
+                ensure!(!teaching::busy(), "请先停止示范或回放");
+                v.skills.retain(|x| x.name != s);
+                return Ok(true);
+            }
+            if op == "erase" {
+                teaching::cancel();
+            }
+            if matches!(op, "list" | "teach" | "correct" | "runSkill" | "stopSkill") {
                 return Ok(false);
             }
             v.change(op, id, s)?;
             Ok(true)
         })?;
-        Ok(json!({"say":"vault","data":v}))
+        Ok(json!({"say":"vault","op":op,"data":v,"busy":teaching::busy()}))
     }
     #[cfg(test)]
     fn background(&self) -> String {

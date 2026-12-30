@@ -30,7 +30,7 @@ const VAIN: usize = 3;
 const NOTE: usize = 40;
 
 pub(super) struct Kept {
-    memory: Option<Memory>,
+    pub(super) memory: Option<Memory>,
     query: Option<(u64, String)>,
     background: String,
     preferences: Arc<str>,

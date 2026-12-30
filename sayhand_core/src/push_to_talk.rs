@@ -363,13 +363,14 @@ impl Agent {
     /// what is clear can begin.
     fn follow(&mut self) {
         // what answers a question is no new wish: see `on_said`
-        if self.session.is_none() || self.confirm.is_some() {
+        if self.session.is_none() || self.confirm.is_some() || crate::memory::continuity::teaching::busy() {
             return;
         }
         // In Eco, wait for the complete utterance. Stop still has its own path in stops_while_talking.
         if self.cfg.model.eco { return; }
         let (paused, idle) = (self.paused.map(|(t, _)| t), self.acting.is_none());
         let Some(t) = self.talks.front_mut().filter(|t| t.words.is_none() && t.stop.is_none()) else { return };
+        if ["教你技能","纠正技能","运行技能","执行技能"].iter().any(|p|p.starts_with(t.so_far.trim())||t.so_far.trim().starts_with(p)){return}
         // whoever takes the mouse while talking goes on when they have said it
         if paused.is_some_and(|p| p > t.since) {
             return;
@@ -647,8 +648,27 @@ impl Agent {
             return;
         }
         if phrases::ends_in_stop(new) {
+            crate::memory::continuity::teaching::cancel();
             say!("■ 已停止");
             return self.stop_task(SAID_STOP);
+        }
+        if let Some((op, name)) = crate::memory::continuity::teaching::command(words) {
+            self.drop_flights(|f| f.ahead.is_some());
+            self.sync_teaching_guard();
+            if self.busy_for_teaching() {
+                ui::note("请等当前操作结束并开启执行后再使用技能");
+            } else if let Some(db) = &self.kept.memory {
+                if let Err(e) = db.skill_command(op, name) {
+                    ui::note(&e.to_string());
+                }
+            } else {
+                ui::note("当前模式无法使用技能");
+            }
+            return;
+        }
+        if crate::memory::continuity::teaching::busy() {
+            ui::note("正在示范或回放技能，请先停止或按 Esc");
+            return;
         }
         let over = phrases::is_finished(words) && self.acting.is_none();
         if over && !self.teaching() {

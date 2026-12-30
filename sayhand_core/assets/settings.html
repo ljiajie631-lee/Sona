@@ -1201,7 +1201,8 @@ function grab() {
   draw();
 }
 
-let vaultData = null, candidates = [], draft = "", editing = 0, importing = false;
+let vaultData = null, candidates = [], draft = "", editing = 0, importing = false, vaultPoll = 0;
+const openSkills = new Set();
 const vaultSend = (op, id = 0, value = "") => tell("vault", { op, id, text: value });
 function vaultPage() {
   if (!vaultData) return el("div", { class: "lines" }, text("重新加载", () => vaultSend("list")));
@@ -1219,6 +1220,20 @@ function vaultPage() {
   const input = el("input", { id: "vaultInput", maxlength: 500, value: draft, placeholder: "输入偏好，或写下任务目标、文件和下一步", oninput: e => draft = e.target.value });
   const send = op => vaultSend(op, editing, draft);
   const entries = [...vaultData.entries].reverse().sort((a,b) => Number(b.id === vaultData.active) - Number(a.id === vaultData.active));
+  const skillNames = new Set((vaultData.skills || []).map(x => x.name));
+  for (const name of [...openSkills]) if (!skillNames.has(name)) openSkills.delete(name);
+  const skillCard = s => el("details", {
+    open: openSkills.has(s.name),
+    ontoggle: e => e.currentTarget.open ? openSkills.add(s.name) : openSkills.delete(s.name),
+    style:"padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere"
+  },
+    el("summary", { style:"cursor:pointer;font-size:14px" }, s.name + " · " + s.steps.length + " 步 · " + (s.runs ? "页面已核对 " + s.runs + " 次" : "待回放")),
+    hint("第 " + s.revision + " 版 · " + s.steps.map(x => x.label).join(" → ")),
+    row(button("运行并核对", () => vaultSend("runSkill",0,s.name)), button("纠正示范", () => vaultSend("correct",0,s.name)),
+      button("删除技能", ev => {
+        if (ev.currentTarget.textContent === "删除技能") ev.currentTarget.textContent = "确认删除";
+        else vaultSend("deleteSkill",0,s.name);
+      })));
   const card = e => {
     const active = e.id === vaultData.active;
     return el("section", { style: "padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere" },
@@ -1240,13 +1255,20 @@ function vaultPage() {
     el("div", { class: "line" }, input),
     editing ? row(button("保存修订", () => send("edit")), button("取消", () => edit("")))
       : row(button("记住", () => send("note")), button("新建任务", () => send("task")), vaultData.active && button("补充进度", () => vaultSend("progress", vaultData.active, draft))),
+    el("section", {style:"background:var(--soft);padding:10px 12px;border-radius:12px;margin:12px 0"},
+      row(el("b", {style:"flex:1;font-size:15px;font-weight:500"}, "我的技能"), vaultData.skillBusy
+        ? button("停止", () => vaultSend("stopSkill"))
+        : button("开始示范", () => vaultSend("teach",0,draft))),
+      hint(vaultData.skillBusy ? "示范或回放中 · Esc 可随时停止" : "在上方填写技能名。点击后 3 秒内用 Alt + Tab 切到目标窗口，逐步点击导航按钮或标签页，停 5 秒生成。"),
+      (vaultData.skills || []).map(skillCard)),
     importing && [hint("仅预览，逐条核对后导入。可先选取修改，再点记住。共 " + candidates.length + " 条"),
       candidates.map(s => el("div", { class: "hist-row" }, el("div", { style:"flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px" }, s), button("选取", () => edit(s)), button("导入", () => vaultSend("codex", 0, s))))],
     entries.length ? entries.map(card) : hint("还没有条目。开启自动学习后，试试说“帮我制作毕业答辩幻灯片”。"),
-    entries.length > 0 && row(remove("清空本页记录", "erase", 0)));
+    (entries.length > 0 || vaultData.skills?.length > 0) && row(remove("清空记录和技能", "erase", 0)));
 }
 function move(to) {
   if ((to.page && to.page !== "prefs") || (to.prefsTab && to.prefsTab !== "vault")) {
+    clearTimeout(vaultPoll); vaultPoll = 0; openSkills.clear();
     vaultData = null; candidates = []; draft = ""; editing = 0; importing = false;
   }
   if (view.grab) tell("grab", { on: false });
@@ -1450,9 +1472,32 @@ const SAYS = {
   },
   vault(m) {
     if (view.page !== "prefs" || view.prefsTab !== "vault") return;
+    const poll = m.op === "list";
+    const changed = !vaultData
+      || JSON.stringify(vaultData.skills || []) !== JSON.stringify(m.data.skills || [])
+      || JSON.stringify(vaultData.entries || []) !== JSON.stringify(m.data.entries || [])
+      || vaultData.manual !== m.data.manual
+      || vaultData.active !== m.data.active
+      || vaultData.skillBusy !== !!m.busy;
     vaultData = m.data;
-    draft = ""; editing = 0; candidates = []; importing = false;
-    draw(true);
+    vaultData.skillBusy = !!m.busy;
+    clearTimeout(vaultPoll);
+    vaultPoll = 0;
+    if (m.busy) vaultPoll = setTimeout(() => {
+      vaultPoll = 0;
+      if (view.page === "prefs" && view.prefsTab === "vault" && vaultData?.skillBusy) vaultSend("list");
+    }, 1600);
+    if (!poll && m.op !== "stopSkill") {
+      draft = ""; editing = 0; candidates = []; importing = false;
+    }
+    const typing = document.activeElement?.id === "vaultInput";
+    if (!poll || (changed && !typing)) draw(!poll);
+    else if (changed && typing) {
+      const pos = document.activeElement.selectionStart;
+      draw(false);
+      const inp = document.getElementById("vaultInput");
+      if (inp) { inp.focus(); if (pos != null) inp.setSelectionRange(pos, pos); }
+    }
   },
   candidates(m) {
     if (view.page !== "prefs" || view.prefsTab !== "vault") return;
