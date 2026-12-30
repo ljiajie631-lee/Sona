@@ -573,6 +573,41 @@ async fn stop_and_done_clear_the_log() {
     assert!(r.a.flights.is_empty() && r.a.task.heard.is_empty());
 }
 
+#[tokio::test]
+async fn eco_local_commands_do_not_start_or_follow_up_with_model_calls() {
+    let mut r = rig("eco_local");
+    r.a.cfg.model.eco = true;
+    r.a.cfg.model.quick = false;
+    r.a.hearing = Hearing::Held(None);
+    for words in ["打开记事本", "全选", "复制", "音量调低一点"] {
+        r.a.on_typed(crate::console_input::Typed::Line(words.into()));
+        assert!(r.a.acting.as_ref().unwrap().local.is_some(), "{words}");
+        assert!(r.a.flights.is_empty());
+        r.hands_done(true);
+        assert!(r.a.task.finished.is_some() && r.a.flights.is_empty());
+    }
+    r.a.stop_task(WAS_OVER);
+    let stats = crate::ledger::summarize_today(&r.dir.join("costs.jsonl"));
+    assert_eq!((stats.local, stats.calls, stats.cancelled), (4, 0, 0));
+    r.a.on_typed(crate::console_input::Typed::Line("打开记事本然后写一句话".into()));
+    assert_eq!(r.asked(), Some("speech"));
+}
+
+#[tokio::test]
+async fn eco_local_can_be_disabled_and_does_not_repeat_on_failure() {
+    let mut r = rig("eco_local_disabled");
+    r.a.cfg.model.eco = true;
+    r.a.cfg.model.quick = false;
+    r.a.hearing = Hearing::Held(None);
+    r.a.on_typed(crate::console_input::Typed::Line("粘贴".into()));
+    let step = r.a.acting.as_ref().unwrap().running.unwrap();
+    r.a.on_executed(Outcome { step, kind: Kind::Aborted { typed: 0 }, hurried: false, rested: false, drifted: false, notes: Default::default(), started: None, acted: Instant::now() });
+    assert!(r.a.flights.is_empty() && r.a.acting.is_none());
+    r.a.cfg.model.local_commands = false;
+    r.a.on_typed(crate::console_input::Typed::Line("复制".into()));
+    assert_eq!(r.asked(), Some("speech"));
+}
+
 /// A task in which something has been typed, and the question that follows.
 fn typed(name: &str) -> Rig {
     let mut r = rig(name);

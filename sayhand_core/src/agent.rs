@@ -658,6 +658,8 @@ struct Known {
     heard: usize,
     steps: usize,
     frame: Arc<Frame>,
+    /// Only an actual whole screenshot may anchor the next incremental crop.
+    full_screen: bool,
     /// The picture was as sharp as it can be.
     sharp: bool,
     /// The newest of the earlier screens.
@@ -759,6 +761,8 @@ impl Drop for Flight {
 
 struct Acting {
     flight: u64,
+    /// Length of the complete sentence dispatched locally, to detect a new request in flight.
+    local: Option<usize>,
     generation: u64,
     /// What the step being done goes by.
     basis: Basis,
@@ -1575,19 +1579,18 @@ impl Agent {
                 self.open_whole(&mut s);
             }
         }
-        let vision = self.vision.clone();
-        let hold = self.ledger.hold(&self.cfg.provider.model, &self.cfg.provider.tier, 0);
-        let (warm_up, whole) = (self.cfg.model.quick, self.whole());
-        if let Some(l) = self.line() {
-            l.open();
+        let whole = self.whole();
+        if !self.cfg.model.eco {
+            let vision = self.vision.clone();
+            let hold = self.cfg.model.quick.then(|| self.ledger.hold(&self.cfg.provider.model, &self.cfg.provider.tier, 0)).flatten();
+            if let Some(l) = self.line() { l.open(); }
+            tokio::spawn(async move {
+                vision.warm().await;
+                if let Some(h) = hold {
+                    vision.ask(Ask::quick(Task::new(0, whole).quick_prompt(), (false, false)), h, |_, _| ()).await;
+                }
+            });
         }
-        tokio::spawn(async move {
-            vision.warm().await;
-            // the first request after a while is about half a second slower on the server side
-            if let Some(h) = hold.filter(|_| warm_up) {
-                vision.ask(Ask::quick(Task::new(0, whole).quick_prompt(), (false, false)), h, |_, _| ()).await;
-            }
-        });
         self.session = Some(s);
         self.last_voice = Instant::now();
         self.log.ev("session_open", json!({}));
@@ -1978,7 +1981,7 @@ impl Agent {
         (self.task.addressed, self.stopped) = (addressed, false);
         let (id, spent) = (self.next_id(), self.ledger.model());
         self.task.begun.get_or_insert((now, spent));
-        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), sharp: true, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: now };
+        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: false, sharp: true, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: now };
         let basis = Basis { frame, foreground: self.foreground(), marks: self.ink.watch.rev(), insist: false };
         self.flights.insert(id, Flight::new(LIVE_APP, basis, known, true, None));
         let size = (1920, 1080);
@@ -2097,6 +2100,36 @@ impl Agent {
         self.vision.line.as_ref().filter(|_| self.cfg.model.session && usable)
     }
 
+    fn try_local(&mut self, frame: &Arc<Frame>) -> bool {
+        let t = &self.task;
+        if !self.cfg.model.eco || !self.cfg.model.local_commands || !t.whole || t.open || t.addressed < 1.0
+            || t.recorded != t.over || t.steps.len() != t.over.1 || self.kept.requires_planning() || self.kept.pending()
+            || self.paused.is_some() || self.name.is_some() || self.marking.is_some() || self.confirm.is_some()
+            || !self.flights.is_empty() || !t.holding().is_empty() || !self.ink.watch.seen().marks.is_empty() {
+            return false;
+        }
+        let Some(action) = crate::local::parse(t.since(t.over.0), self.cfg.session.ask_first) else { return false };
+        let heard = t.heard.len();
+        let id = self.next_id();
+        let basis = Basis { frame: frame.clone(), foreground: self.foreground(), marks: self.ink.watch.rev(), insist: false };
+        self.acting = Some(Acting { flight: id, local: Some(heard), generation: self.generation.load(Ordering::Relaxed),
+            seen: basis.clone(), front: basis.foreground, basis, running: None, queue: VecDeque::new(),
+            closed: true, idle: None, pressed: vec![], insist: false, wiped: vec![] });
+        self.kept.local(self.task.id, heard);
+        self.task.led_to(heard, false);
+        self.task.read = heard;
+        self.task.unseen = None;
+        self.task.again = None;
+        self.task.waiting = None;
+        self.look = None;
+        self.halted = false;
+        self.dirty = false;
+        self.log.ev("local_command", json!({"id": id, "action": action.name()}));
+        self.begin(action, String::new(), None, false);
+        self.task.recorded = (heard, self.task.steps.len());
+        true
+    }
+
     fn ask(&mut self, why: &'static str) {
         let looks = after_marks(why);
         // while the user has the mouse, the model may still draw along with what they say
@@ -2125,6 +2158,7 @@ impl Agent {
         };
         self.put_off = None;
         self.look_up_what_is_kept();
+        if why == "speech" && self.try_local(&frame) { return; }
         let mut conn = self.line().and_then(|l| {
             l.open();
             l.number()
@@ -2144,14 +2178,52 @@ impl Agent {
         }
         let back = if looks { vec![] } else { self.task.back.clone() };
         // without a memory of earlier pictures each of them has to be a good one
-        let small = self.vision.case.small && conn.is_some() && !self.sharp;
+        let small = self.vision.case.small && (conn.is_some() || self.cfg.model.eco) && !self.sharp;
         let size = self.vision.size(&frame, small);
         let scale = self.view.scale(frame.display) as f64;
-        let views = if looks { vec![] } else { self.views(&frame, size) };
         let t = Instant::now();
         let film = if looks { None } else { self.film(&frame, size) };
         let took = t.elapsed().as_millis() as u64;
-        let images = 1 + back.len() + views.len() + film.as_ref().is_some_and(|f| !f.px.is_empty()) as usize;
+        let cross = self.doubtful(&frame).filter(|_| !looks);
+        let last_unmoved = self.task.steps.iter().rfind(|s| !s.mark).is_some_and(|s| s.unmoved);
+        let has_marks = !self.ink.watch.seen().marks.is_empty();
+        let recent_words = self.head.as_ref().map_or(self.task.heard.as_str(), |h| {
+            let s = if h.known.task == self.task.id { self.task.since(h.known.heard) } else { self.task.heard.as_str() };
+            if s.trim().is_empty() { self.task.heard.as_str() } else { s }
+        });
+        let allow_fast = self.cfg.model.eco && self.cfg.model.uia && self.opts.sim.is_none() && !cfg!(test)
+            && self.vision.case.compact && matches!(why, "speech" | "live")
+            && !self.task.open && !self.cfg.provider.precise
+            && !looks
+            && !self.sharp
+            && !has_marks
+            && self.closer.is_none()
+            && !self.cfg.provider.halves
+            && back.is_empty()
+            && film.is_none()
+            && cross.is_none()
+            && !last_unmoved
+            && self.task.trouble == 0;
+        let can_look_closer = self.vision.case.parts || self.vision.case.small;
+        let foreground = self.foreground();
+        let uia = if allow_fast && can_look_closer && !crate::uia::wants_vision(recent_words) {
+            crate::uia::scan_foreground([frame.x, frame.y, frame.w as i32, frame.h as i32])
+        } else { crate::uia::Snapshot::default() };
+        let skip_image = uia.hwnd as u64 == foreground && foreground == self.foreground()
+            && crate::uia::should_skip_image(self.cfg.model.eco, can_look_closer, recent_words, &uia, allow_fast);
+        let mut views = if looks || skip_image { vec![] } else { self.views(&frame, size) };
+        // A one-turn patch can rely on the immediately preceding whole image only.
+        // Do not chain patches, reuse a different monitor, or cross a conversation reset.
+        let delta = if self.cfg.model.eco && small && conn.is_some() && why == "next step"
+            && !has_marks && !last_unmoved && !self.task.open && !self.cfg.provider.precise
+            && views.is_empty() && back.is_empty() && film.is_none() && cross.is_none()
+            && !crate::uia::wants_vision(recent_words)
+            && self.head.as_ref().is_some_and(|h| h.known.full_screen && h.known.task == self.task.id
+                && !h.known.sharp && !h.void && h.known.frame.display == frame.display
+                && h.known.heard == self.task.heard.len() && h.known.steps < self.task.steps.len())
+            && let Some(crop) = self.delta_crop(&frame, size)
+        { views.push(crop); true } else { false };
+        let images = (!skip_image && !delta) as usize + back.len() + views.len() + film.as_ref().is_some_and(|f| !f.px.is_empty()) as usize;
         let Some(hold) = self.ledger.hold(&self.cfg.provider.model, &self.cfg.provider.tier, images) else {
             self.close_session("达到费用上限");
             return self.trouble(Trouble::Budget);
@@ -2180,31 +2252,38 @@ impl Agent {
             self.task.wait_anew();
         }
         let id = self.next_id();
-        let basis = Basis { frame: frame.clone(), foreground: self.foreground(), marks: self.ink.watch.rev(), insist: false };
+        let basis = Basis { frame: frame.clone(), foreground, marks: self.ink.watch.rev(), insist: false };
         // said with a question that is asked anyway, and again only if nothing came of that one
         let full = (self.cfg.provider.keep_tokens as f64 * CLEARING_SHARE) as u64;
         let told = self.head.as_ref().is_some_and(|h| h.known.clearing);
         let clearing = !told && !looks && self.head.as_ref().is_some_and(|h| h.tokens > full);
         let awaits = why == "next step" && self.task.steps.last().is_some_and(|s| s.text == Action::Wait { on: WaitFor::Screen }.describe());
-        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), sharp: !small || self.cfg.provider.small_height == FULL, page: self.pages.newest(), back: !back.is_empty(), think, open: self.task.open, whole: self.task.whole, awaits, clearing: told || clearing, preferences: self.preferences(), asked: self.looked };
-        self.log.ev("ask", json!({"id": id, "why": why, "heard": self.task.heard.chars().count(), "images": images, "height": size.1, "parts": views.iter().map(|v| v.area).collect::<Vec<_>>(), "film": film.as_ref().map(|f| json!({"looks": f.looks, "size": f.size, "ms": took})), "screen": frame.display + 1, "think": think,
+        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: !skip_image && !delta, sharp: !skip_image && (!small || self.cfg.provider.small_height == FULL), page: self.pages.newest(), back: !back.is_empty(), think, open: self.task.open, whole: self.task.whole, awaits, clearing: told || clearing, preferences: self.preferences(), asked: self.looked };
+        self.log.ev("ask", json!({"id": id, "why": why, "heard": self.task.heard.chars().count(), "images": images, "height": size.1, "parts": views.iter().map(|v| v.area).collect::<Vec<_>>(), "film": film.as_ref().map(|f| json!({"looks": f.looks, "size": f.size, "ms": took})), "uia": uia.controls.len(), "uia_ms": uia.ms, "uia_capped": uia.capped, "fast_uia": skip_image, "delta_only": delta, "screen": frame.display + 1, "think": think,
             "line": conn, "from": self.head.as_ref().map(|h| h.flight), "tokens": self.head.as_ref().map(|h| h.tokens)}));
         let layout = displays::layout(&self.view.displays(), frame.display);
         self.task.steps.iter_mut().chain(self.past.iter_mut().flat_map(|p| p.task.steps.iter_mut())).for_each(|s| s.put_on(&frame, size));
+        let task_case = self.vision.case.for_task(&self.task.heard, has_marks || looks, !back.is_empty() || film.is_some());
         let mut text = match &self.head {
             Some(h) => {
                 let moved = h.known.frame.display != frame.display && !layout.is_empty();
-                self.preferences_news(&h.known.preferences) + &self.news(h) + &if moved { format!("\n{layout}") } else { String::new() } + &self.pages.list(&frame, h.known.page)
+                self.preferences_news(&h.known.preferences) + &self.news(h) + &if moved { format!("\n{layout}") } else { String::new() }
             }
-            None => self.preferences_text() + &self.task.prompt(&layout, &self.ink.watch.seen()) + &self.earlier() + &self.records_text() + &self.pages.list(&frame, 0),
+            None => self.preferences_text() + &self.task.prompt(&layout, &self.ink.watch.seen()) + &self.earlier() + &self.records_text(),
         };
         text += &(self.murmur() + &self.marks_text(&frame, size));
-        let cross = self.doubtful(&frame).filter(|_| !looks);
         if cross.is_some() {
             text += &format!("\n{}", self.vision.prompts.note("crossed", &[]));
         }
         text += &self.notes(why, think, clearing);
         text += &self.state(&frame, size);
+        if !task_case.omit_history {
+            text += &self.pages.list(&frame, self.head.as_ref().map_or(0, |h| h.known.page));
+        }
+        let uia_boxes = if skip_image {
+            text += &uia.format_for(&frame, size);
+            uia.boxes_in(&frame, size)
+        } else { vec![] };
         let link = conn.map(|conn| Link {
             conn,
             from: self.head.as_ref().map(|h| h.at.clone()),
@@ -2215,7 +2294,7 @@ impl Agent {
             // nothing goes on from an answer, so nothing else would ever end it
             self.filmed = None;
         }
-        let ask = Ask { frame: Some(frame), cross, back, text, marks: (false, false), views, film, think, size, scale, link, open: self.task.open, plain: false };
+        let ask = Ask { frame: Some(frame), cross, back, text, marks: (false, false), views, film, think, size, scale, link, open: self.task.open, plain: false, skip_image, delta, task_case: Some(task_case), sharp: self.sharp, uia_boxes };
         // what is asked while the user still talks waits for a word of its own
         let twin = self.cfg.provider.twice && !looks && !ask.open && !matches!(why, "hedge" | AFRESH | AHEAD) && self.unheard == 0;
         if let Some(hold) = twin.then(|| self.ledger.hold(&self.cfg.provider.model, &self.cfg.provider.tier, images)).flatten() {
@@ -2344,20 +2423,16 @@ impl Agent {
         let last = self.task.steps.iter().rfind(|s| !s.mark).filter(|s| s.unmoved && self.head.as_ref().is_none_or(|h| h.flight == s.flight));
         let at = last.and_then(|s| s.point).map(|(x, y)| (x - frame.x, y - frame.y)).filter(|&(x, y)| x >= 0 && y >= 0 && x < frame.w as i32 && y < frame.h as i32);
         views.extend(at.filter(|_| b.show_press).map(|p| whole.pressed(p)));
-        // In Eco mode with a downscaled full screenshot, attach one compact `once: true` diff crop
-        // when only a small region (< 16%) of the screen changed since the previous turn.
-        if self.cfg.model.eco
-            && self.vision.case.small
-            && views.is_empty()
-            && let Some(prev) = self.head.as_ref().map(|h| &h.known.frame)
-            && let Some((bounds, ratio)) = frame.diff_region(prev)
-            && ratio > 0.0005
-            && ratio <= 0.16
-            && let Some(crop) = whole.changed(bounds)
-        {
-            views.push(crop);
-        }
         views
+    }
+
+    fn delta_crop(&self, frame: &Frame, sent: (u32, u32)) -> Option<crops::View> {
+        let prev = &self.head.as_ref()?.known.frame;
+        if (frame.x, frame.y, frame.w, frame.h) != (prev.x, prev.y, prev.w, prev.h) { return None; }
+        let (bounds, ratio) = frame.diff_region(prev)?;
+        if !(0.0005..=0.16).contains(&ratio) { return None; }
+        let whole = Whole { screen: (frame.w, frame.h), sent, scale: self.view.scale(frame.display) as f64, limit: self.vision.limit() };
+        whole.changed(bounds)
     }
 
     /// Where on this picture the newest answer has pressed last, if it may have missed: nothing has happened since, or what it was after is
@@ -2563,6 +2638,7 @@ impl Agent {
 
     /// The conversation goes on from this answer.
     fn adopt(&mut self, flight: u64, known: Known, at: Option<From>, calls: Vec<(String, String)>, tokens: u64) {
+        if self.cfg.model.eco && known.sharp && at.is_none() { self.sharp = false; }
         let Some(at) = at.filter(|_| self.head.as_ref().is_none_or(|h| h.flight < flight)) else { return };
         if known.back {
             (self.task.back_for, self.task.back) = (0, vec![]);
@@ -2799,7 +2875,7 @@ impl Agent {
             self.flights.remove(&old);
         }
         let id = self.next_id();
-        let known = Known { task: self.task.id, heard: len, steps: self.task.steps.len(), frame: frame.clone(), sharp: true, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: Instant::now() };
+        let known = Known { task: self.task.id, heard: len, steps: self.task.steps.len(), frame: frame.clone(), full_screen: false, sharp: true, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: Instant::now() };
         let basis = Basis { frame, foreground: self.foreground(), marks: seen.rev, insist: false };
         self.log.ev("ask", json!({"id": id, "why": "quick", "heard": self.task.heard.chars().count(), "images": 0}));
         let text = self.preferences_text() + &self.task.quick_prompt() + &Self::quick_marks(&seen);
@@ -2840,7 +2916,7 @@ impl Agent {
         let generation = self.generation.load(Ordering::Relaxed);
         self.dirty = false;
         let (seen, front) = (basis.clone(), basis.foreground);
-        self.acting = Some(Acting { flight: id, generation, basis, running: None, seen, front, queue: VecDeque::new(), closed: false, idle: None, pressed: vec![], insist: false, wiped: vec![] });
+        self.acting = Some(Acting { flight: id, local: None, generation, basis, running: None, seen, front, queue: VecDeque::new(), closed: false, idle: None, pressed: vec![], insist: false, wiped: vec![] });
         true
     }
 
@@ -2902,6 +2978,7 @@ impl Agent {
                 && let Some((x, y)) = action.point().map(|p| frame.to_desktop(p.0, p.1, size)) && !self.task.insists((x, y)) =>
             {
                 (f.got, f.won, f.misread) = (true, true, true);
+                if self.cfg.provider.grounding.is_some() { self.sharp = true; }
                 self.task.not_there.push((x, y));
                 self.log.ev("not_there", json!({"id": id, "ms": ms, "action": action.name(), "on": self.log.private(&t.what), "at": [x, y]}));
                 say!("→ 放大后没找到要点的目标，已退回模型重新看");
@@ -3278,7 +3355,7 @@ impl Agent {
         t.answers += !f.quick as u32;
         if let (Some(end), Some((begun, spent)), false) = (t.finished, t.begun, t.told) {
             t.told = true;
-            say!("  任务共 {:.1} 秒，{} 次看图请求，${:.4}", (end - begun).as_secs_f64(), t.answers, self.ledger.model() - spent);
+            say!("  任务共 {:.1} 秒，{} 次主模型请求，${:.4}", (end - begun).as_secs_f64(), t.answers, self.ledger.model() - spent);
         }
     }
 
@@ -3923,6 +4000,22 @@ impl Agent {
             say!("  以管理员身份运行本程序才能操作此窗口");
         }
         self.task.touched = Instant::now();
+        if let Some(heard) = a.local {
+            let done = matches!(o.kind, Kind::Done { .. });
+            self.log.ev("local_result", json!({"id": a.flight, "done": done, "ms": o.started.map(|t| t.elapsed().as_millis() as u64)}));
+            // Never repeat an effect after a stale window, cancellation or partial failure.
+            if done && !self.practice { self.ledger.charge("local", 0.0, json!({"action": text.split('(').next()})); }
+            if heard != self.task.heard.len() {
+                self.task.over = self.task.recorded;
+                if self.paused.is_none() { self.ask("speech"); }
+            } else if done && going {
+                self.finish();
+            } else {
+                self.task.ends();
+                if matches!(o.kind, Kind::Failed(_) | Kind::Stale(_)) { ui::note(&result); }
+            }
+            return;
+        }
         match o.kind {
             Kind::Done { .. } => {
                 self.task.wait_anew();

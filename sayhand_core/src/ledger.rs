@@ -115,6 +115,11 @@ fn today() -> String {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UsageSummary {
     pub calls: u64,
+    pub local: u64,
+    pub uia: u64,
+    pub delta: u64,
+    pub grounding: u64,
+    pub partial: u64,
     pub cancelled: u64,
     pub input_tokens: u64,
     pub cached_tokens: u64,
@@ -137,6 +142,11 @@ impl UsageSummary {
     pub fn to_json(&self) -> Value {
         json!({
             "calls": self.calls,
+            "local": self.local,
+            "uia": self.uia,
+            "delta": self.delta,
+            "grounding": self.grounding,
+            "partial": self.partial,
             "cancelled": self.cancelled,
             "in": self.input_tokens,
             "cached": self.cached_tokens,
@@ -156,19 +166,25 @@ pub fn summarize_day(path: &Path, day: &str) -> UsageSummary {
     let mut out = UsageSummary::default();
     for line in text.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
-        if v["kind"].as_str() != Some(MODEL) || !v["at"].as_str().is_some_and(|a| a.starts_with(day)) {
+        if !v["at"].as_str().is_some_and(|a| a.starts_with(day)) {
             continue;
         }
+        if v["kind"] == "local" { out.local += 1; continue; }
+        if v["kind"] != MODEL { continue; }
         let info = &v["info"];
         if info["cancelled"].as_bool().unwrap_or(false) {
             out.cancelled += 1;
             continue;
         }
         out.calls += 1;
+        out.uia += u64::from(info["uia"] == true);
+        out.delta += u64::from(info["delta"] == true);
+        out.grounding += u64::from(info["grounding"] == true);
+        out.partial += u64::from(info["estimated"] == true);
         let u = &info["usage"];
-        out.input_tokens += u["in"].as_u64().unwrap_or(0);
-        out.cached_tokens += u["cached"].as_u64().unwrap_or(0);
-        out.output_tokens += u["out"].as_u64().unwrap_or(0);
+        out.input_tokens += u["in"].as_u64().or_else(|| u["input_tokens"].as_u64()).unwrap_or(0);
+        out.cached_tokens += u["cached"].as_u64().or_else(|| u["input_tokens_details"]["cached_tokens"].as_u64()).unwrap_or(0);
+        out.output_tokens += u["out"].as_u64().or_else(|| u["output_tokens"].as_u64()).unwrap_or(0);
         let usd = v["usd"].as_f64().unwrap_or(0.0);
         out.usd += usd;
         out.worth += info["worth"].as_f64().unwrap_or(usd);
@@ -253,6 +269,10 @@ impl Ledger {
     /// Reserve money for a request that is about to start. None means a limit is reached.
     pub fn hold(&self, model: &str, tier: &str, images: usize) -> Option<Hold> {
         let est = if self.plan { 0.0 } else { estimate(model, &self.price, tier, images) };
+        self.reserve(est)
+    }
+
+    pub(crate) fn reserve(&self, est: f64) -> Option<Hold> {
         let mut i = self.inner.lock().unwrap();
         i.new_day();
         let over = |limit: f64, spent: f64| limit > 0.0 && spent + i.held + est > limit;
@@ -298,10 +318,7 @@ pub struct Hold {
 }
 
 impl Hold {
-    /// For a request that comes out of this one.
-    pub fn another(&self, model: &str, tier: &str, images: usize) -> Option<Hold> {
-        self.ledger.hold(model, tier, images)
-    }
+    pub fn ledger(&self) -> &Ledger { &self.ledger }
 
     pub fn settle(mut self, usd: f64, info: Value) {
         self.settled = true;
@@ -429,12 +446,13 @@ mod tests {
             json!({"at": "2026-12-29T23:59:00.000", "kind": "model", "usd": 0.5, "info": {"usage": {"in": 9000, "cached": 0, "out": 100}}}).to_string(),
             json!({"at": "2026-12-30T00:10:00.000", "kind": "model", "usd": 0.0, "info": {"cancelled": true, "estimated": true}}).to_string(),
             json!({"at": "2026-12-30T00:11:00.000", "kind": "transcribe", "usd": 0.0, "info": {"seconds": 3.0}}).to_string(),
-            json!({"at": "2026-12-30T00:12:00.000", "kind": "model", "usd": 0.0, "info": {"usage": {"in": 6000, "cached": 4800, "out": 60}, "worth": 0.0032}}).to_string(),
-            json!({"at": "2026-12-30T00:13:00.000", "kind": "model", "usd": 0.0008, "info": {"usage": {"in": 4000, "cached": 3200, "out": 40}}}).to_string(),
+            json!({"at": "2026-12-30T00:12:00.000", "kind": "model", "usd": 0.0, "info": {"uia":true, "usage": {"in": 6000, "cached": 4800, "out": 60}, "worth": 0.0032}}).to_string(),
+            json!({"at": "2026-12-30T00:13:00.000", "kind": "model", "usd": 0.0008, "info": {"delta":true, "usage": {"in": 4000, "cached": 3200, "out": 40}}}).to_string(),
         ]
         .join("\n");
         std::fs::write(&p, text).unwrap();
         let s = summarize_day(&p, "2026-12-30");
+        assert_eq!((s.uia, s.delta), (1, 1));
         assert_eq!((s.calls, s.cancelled, s.input_tokens, s.cached_tokens, s.output_tokens, s.cache_hit_pct()), (2, 1, 10_000, 8_000, 100, 80));
         assert!((s.usd - 0.0008).abs() < 1e-9 && (s.worth - 0.0040).abs() < 1e-9);
         let j = s.to_json();

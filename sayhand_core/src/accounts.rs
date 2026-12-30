@@ -291,6 +291,8 @@ fn chosen(id: &str, value: &str, cfg: &Config) -> Option<Lines> {
         (PRECISE_DEEPSEEK, "on" | "off") => vec![(format!("provider.{}", used_as(cfg, Api::DeepSeek)), "precise", (value == "on").to_string())],
         (PRECISE_CUSTOM, "on" | "off") => vec![(format!("provider.{}", used_as(cfg, Api::Custom)), "precise", (value == "on").to_string())],
         ("pointer", "fast" | "slow") => line("mouse", "speed", value),
+        ("local_commands", "on" | "off") => vec![("model".into(), "local_commands", (value == "on").to_string())],
+        ("uia", "on" | "off") => vec![("model".into(), "uia", (value == "on").to_string())],
         ("eco", "on" | "off") => vec![("model".into(), "eco", (value == "on").to_string())],
         ("lang", "zh" | "en") => line("app", "language", value),
         ("mic", _) => line("audio", "microphone", value),
@@ -406,6 +408,8 @@ impl Accounts {
             precise(PRECISE_DEEPSEEK, Api::DeepSeek),
             precise(PRECISE_CUSTOM, Api::Custom),
             gives("eco", "eco", if cfg.model.eco { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
+            gives("local_commands", "local_commands", if cfg.model.local_commands { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
+            gives("uia", "uia", if cfg.model.uia { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
         ];
         let key = |name: &str| cfg.named(name).ok().and_then(|p| cfg.key(&p.key_env).ok()).map(|k| json!({"tail": k.tail()}));
         let service = |s: &Service| {
@@ -425,6 +429,7 @@ impl Accounts {
             "lang": cfg.lang().name(),
             "rows": rows,
             "usage": usage,
+            "grounding": {"service": cfg.model.grounding_service, "model": cfg.model.grounding_model},
             "talk": {"mode": if cfg.always() { "open" } else { "key" }, "key": cfg.hotkeys.talk, "name": keys::pretty(&cfg.hotkeys.talk), "mic": mic, "mics": mics},
             "prefs": {"lines": memory::items(&self.preferences()), "most": memory::MOST, "log": Self::memory().is_ok_and(|m| m.any())},
         })
@@ -467,6 +472,40 @@ impl Accounts {
             all = without(&all, section).map_err(anyhow::Error::msg)?;
         }
         write_text(&path, &all)
+    }
+
+    /// Choose the locator independently of both the planner and speech service.
+    pub fn set_grounding(&self, id: &str, model: &str, url: &str, key: &str) -> Result<()> {
+        use crate::grounding::Grounder;
+        let cfg = self.config();
+        let mut lines = vec![];
+        let model = if id.is_empty() { "" } else { model.trim() };
+        anyhow::ensure!(id.is_empty() || (!model.is_empty() && model.len() <= 256 && !model.chars().any(char::is_control)), "{}", t("请填写模型名", "Enter a model name"));
+        let chosen = if id == "+new" {
+            let url = url.trim().trim_end_matches('/');
+            let local = Grounder::endpoint_kind(url).context(t("请用本机地址或 HTTPS 服务地址", "Use a loopback or HTTPS URL"))?;
+            let all = cfg.services();
+            let id = Service::id_for(url, |v| all.iter().any(|s| s.id.eq_ignore_ascii_case(v)));
+            let key_env = Service::key_name(&id);
+            if !key.trim().is_empty() {
+                Safe::usual().context(NO_HOME)?.put_for(&key_env, key, &services::place(url).context("URL")?)?;
+            } else {
+                anyhow::ensure!(local, "{}", t("远程服务需要独立的 API Key", "A remote service needs its own API key"));
+            }
+            let service = Service { id: id.clone(), key_env, url: url.into(), name: services::host(url), model: model.into(), ..Service::default() };
+            lines.extend(listed(&service));
+            id
+        } else if id.is_empty() {
+            String::new()
+        } else {
+            let service = self.service(&cfg, id)?;
+            let local = Grounder::endpoint_kind(&service.url).context("URL")?;
+            anyhow::ensure!(!service.model.is_empty() && (local || cfg.key(&service.key_env).is_ok()), "{}", t("该服务需要配置视觉模型和授权", "Set up the service's vision model and key first"));
+            service.id
+        };
+        lines.push(("model".into(), "grounding_model", text(model)));
+        lines.push(("model".into(), "grounding_service", text(&chosen)));
+        self.write(lines)
     }
 
     pub fn set(&self, id: &str, value: &str) -> Result<()> {
@@ -596,8 +635,13 @@ impl Accounts {
         if s.key_is_its_own() && !cfg.services().iter().any(|o| o.id != s.id && o.key_env == s.key_env) {
             Safe::usual().context(NO_HOME)?.cut(&s.key_env, &cfg.env_file)?;
         }
-        self.write_but(ended(&cfg, Who::Custom, id, before, now), Some(&format!("service.{id}")))?;
-        Ok(used)
+        let mut lines = ended(&cfg, Who::Custom, id, before, now);
+        let locator = cfg.model.grounding_service == id;
+        if locator {
+            lines.extend([("model".into(), "grounding_service", text("")), ("model".into(), "grounding_model", text(""))]);
+        }
+        self.write_but(lines, Some(&format!("service.{id}")))?;
+        Ok(used || locator)
     }
 
     /// Forget this account. A key that both sides use is gone for both.
@@ -679,6 +723,29 @@ mod tests {
         for (id, value) in [("hear", "plan"), ("work", "x"), ("speed", "\"\nkey = 1"), ("log.dir", "x"), ("lang", "fr"), ("key", "a"), ("key", "ctrl"), ("mode", "")] {
             assert!(chosen(id, value, &new).is_none(), "{id} {value}");
         }
+    }
+
+    #[test]
+    fn locator_settings_are_separate_and_optional() {
+        let folder = std::env::temp_dir().join(format!("sona-locator-page-{}", std::process::id()));
+        let a = Accounts(Home(folder.clone()));
+        a.0.prepare().unwrap();
+        let before = a.config();
+        a.set("local_commands", "off").unwrap();
+        a.set("uia", "off").unwrap();
+        assert!(!a.config().model.local_commands && !a.config().model.uia);
+        assert!(a.set_grounding("+new", "loc", "http://remote.example/v1", "").is_err());
+        assert!(a.set_grounding("+new", "loc", "https://remote.example/v1", "").is_err());
+        a.set_grounding("+new", "loc", "http://127.0.0.1:11434/v1", "").unwrap();
+        let c = a.config();
+        assert_eq!(c.provider.model, before.provider.model);
+        assert_eq!(c.ear, before.ear);
+        assert_eq!(a.state(&[])["grounding"]["model"], "loc");
+        a.set_grounding(&c.model.grounding_service, "loc-2", "", "").unwrap();
+        assert_eq!(a.config().model.grounding_model, "loc-2");
+        a.set_grounding("", "", "", "").unwrap();
+        assert!(a.config().model.grounding_service.is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

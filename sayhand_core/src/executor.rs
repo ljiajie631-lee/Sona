@@ -839,7 +839,7 @@ impl Executor {
     fn act(&mut self, gen_: u64, a: &Action, basis: &Basis, started: &mut Option<Instant>) -> Result<bool, Kind> {
         let one_line = |s: &str| s.replace(['\n', '\r', '\t'], " ").trim().to_string();
         let key = |k: &str| Action::Hotkey { keys: k.into() };
-        if !self.grip.keys.is_empty() && matches!(a, Action::OpenApp { .. } | Action::Type { .. }) {
+        if !self.grip.keys.is_empty() && matches!(a, Action::OpenApp { .. } | Action::Type { .. } | Action::Local(_)) {
             return Err(Kind::Failed(KEYS_DOWN));
         }
         match a {
@@ -1022,6 +1022,11 @@ impl Executor {
         self.last_press = Instant::now();
         match a {
             Action::Hotkey { keys } => self.hotkey(keys)?,
+            Action::Local(op) => {
+                if !self.practice && !self.body.local(*op) {
+                    return Err(Kind::Failed(("local command unavailable", "系统不支持或未能执行这条本地指令")));
+                }
+            }
             Action::Type { text } => self.type_text(gen_, text)?,
             Action::Hold { keys } => {
                 if let (Some(b), Some(at), None) = (basis.filter(|_| a.grabs()), self.tip.last(), self.grip.button) {

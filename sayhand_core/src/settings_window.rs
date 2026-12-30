@@ -456,6 +456,16 @@ impl Window {
                 let _ = unsafe { SetForegroundWindow(self.hwnd) };
                 self.focus();
             }
+            "grounding" => {
+                match self.app.accounts().set_grounding(s("id"), s("model"), s("url"), s("key")) {
+                    Ok(()) => {
+                        self.app.changed(false);
+                        self.state();
+                        self.say(&json!({"say":"grounded","ok":true}));
+                    }
+                    Err(e) => self.say(&json!({"say":"grounded","ok":false,"error":e.to_string()})),
+                }
+            }
             "set" => {
                 match self.app.accounts().set(s("id"), s("value")) {
                     Ok(()) => {
@@ -1152,7 +1162,8 @@ mod tests {
     #[test]
     fn the_page_needs_nothing_from_outside() {
         // how an address begins, in the field where the user writes one
-        let page = with_pictures(HTML).replace("placeholder: \"https://\"", "");
+        let page = with_pictures(HTML).replace("placeholder: \"https://\"", "")
+            .replace(r#"field(w("locAddress"),"url","http://127.0.0.1:11434/v1")"#, "");
         assert!(!page.contains("{{") && page.contains("default-src 'none'"));
         for outside in ["http://", "https://", "src=\"", "@import"] {
             assert!(!page.contains(outside), "{outside}");

@@ -64,6 +64,12 @@ Custom instructions are in `preferences.txt`, which can be changed with any text
 
 ### [model]
 
+- Eco & usage shows today's reported tokens, cache hits and estimated equivalent cost. Cached tokens are part of input. Cancelled requests and missing usage can leave totals incomplete.
+- `eco` turns off speculative requests, parallel races and priority pricing. It reduces screen dimensions and prunes older images in batches where supported. A small change can use a crop with full-screen coordinates when the last full image is still available. A custom system prompt is preserved.
+- `local_commands` is enabled in Eco by default. Exact typed or push-to-talk requests such as “open notepad”, “select all” and “volume up” can run without a planner call. Compound requests and conflicting custom instructions go to the planner. Brightness needs a compatible display. Speech transcription is separate.
+- `uia` is enabled in Eco by default. Windows accessibility can supply the model with foreground control names and positions for simple actions. A visual task, an uncertain target or a slow scan falls back to a screenshot. Text still counts toward usage.
+- The click locator defaults to the planner. To opt in, set `grounding_service` and `grounding_model` in settings. A vision-capable Chat Completions endpoint receives a target description and crop. Use HTTP on loopback or authenticated HTTPS remotely. The service returns crop pixels or a miss. On failure the planner can look again. Clear the service ID to turn it off. `grounding_price` gives estimated USD rates per million tokens.
+
 - `provider` (`"openai"`): which model works. `openai`, `deepseek`, or the name of a custom `[provider.<name>]`.
 - `session` (true): keep one conversation going. false: every request explains everything anew, slower and more expensive.
 - `quick` (GPT and "normal" false, "fast" true): open apps with a separate request without a screenshot, about 0.5 s faster.

@@ -251,7 +251,7 @@ impl Whole {
         let sides = if self.sent == GRID { GRID } else { enc };
         let (a, b) = (w as f64 * k.0 / sides.0 as f64, h as f64 * k.1 / sides.1 as f64);
         let text = format!(
-            "Only this part of the screen changed since the last screenshot, shown sharper. It shows ({x}, {y}) to ({}, {}) of the whole screen below: the point (u, v) on it is ({x} + {a:.3} u, {y} + {b:.3} v) there. x and y in your answer always count on the whole screen. {}x{} pixels:",
+            "Only this part of the screen changed since the last screenshot. Update that screen with this crop. It shows ({x}, {y}) to ({}, {}) of the full screen: the point (u, v) on it is ({x} + {a:.3} u, {y} + {b:.3} v) there. x and y in your answer always count on the whole screen. {}x{} pixels:",
             on(area[2], k.0), on(area[3], k.1), sides.0, sides.1
         );
         Some(View { area, size: enc, ring: None, text, once: true })

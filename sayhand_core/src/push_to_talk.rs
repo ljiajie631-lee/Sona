@@ -363,6 +363,9 @@ impl Agent {
         if self.session.is_none() || self.confirm.is_some() {
             return;
         }
+        // In Eco, wait for the complete utterance. Stop and confirmation still have
+        // their own paths in stops_while_talking / alone.
+        if self.cfg.model.eco { return; }
         let (paused, idle) = (self.paused.map(|(t, _)| t), self.acting.is_none());
         let Some(t) = self.talks.front_mut().filter(|t| t.words.is_none() && t.stop.is_none()) else { return };
         // whoever takes the mouse while talking goes on when they have said it

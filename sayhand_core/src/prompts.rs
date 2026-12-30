@@ -89,6 +89,25 @@ pub struct Case {
     pub short_wait: bool,
     /// Wiping marks is one of the steps `act` takes, and no function of its own: so it comes in one answer with the steps after it.
     pub wipe_step: bool,
+    pub compact: bool,
+    pub omit_marks: bool,
+    pub omit_history: bool,
+    pub ground: bool,
+}
+
+impl Case {
+    /// Stable for the task. Only user intent (never text scraped from a window)
+    /// and active features can expand the tool set.
+    pub fn for_task(mut self, words: &str, marks: bool, looking_back: bool) -> Self {
+        if !self.compact { return self; }
+        let words = words.to_lowercase();
+        let any = |hints: &[&str]| hints.iter().any(|h| words.contains(h));
+        self.omit_marks = !marks && !any(&["画", "圈", "标", "指出", "指给", "在哪", "哪里", "哪儿", "教", "怎么", "演示", "引导", "箭头", "擦", "高亮", "批注", "贴个", "屏幕上写", "draw", "annotat", "highlight", "mark", "show me", "guide", "where", "how ", "circle", "label", "point out", "arrow"]);
+        self.omit_history = !looking_back && !any(&["刚", "之前", "上次", "上一", "回看", "回放", "闪过", "历史", "刚才", "先前", "前面", "比较", "对比", "变化", "earlier", "previous", "before", "last ", "compare", "replay", "history", "changed"]);
+        self.film &= !self.omit_history;
+        self.wipe_step &= !self.omit_marks;
+        self
+    }
 }
 
 /// Texts by name, from one TOML file.
@@ -212,9 +231,15 @@ impl Prompts {
         })
     }
 
+    /// Keep edited system instructions and their full tool set intact.
+    pub fn stock(&self, api: Api) -> bool {
+        self.main == plain(original(texts_for(api), "system.md"))
+    }
+
     pub fn main(&self, c: Case) -> String {
         let open = c.open_task && !c.whole;
-        pick(&self.main, &[(SMALL, c.small), (TWICE, c.twice), (PRECISE, c.precise), (ASK_FIRST, c.ask_first), (NOT_ADMIN, !c.elevated), (STREAMED, !c.whole), (WHOLE, c.whole), (AHEAD, c.whole && c.ahead), (FILM, c.film), (OPEN_TASK, open), (NO_OPEN_TASK, !open), (MEMORY, c.memory), (CHINESE, !c.english), (ENGLISH, c.english), (WIPE_ALONG, c.wipe_step)])
+        let main = if c.compact { include_str!("../defaults/prompts/eco.md") } else { &self.main };
+        pick(main, &[("marks", !c.omit_marks), ("parts", c.parts), ("ground", c.ground && !c.parts), (SMALL, c.small), (TWICE, c.twice), (PRECISE, c.precise), (ASK_FIRST, c.ask_first), (NOT_ADMIN, !c.elevated), (STREAMED, !c.whole), (WHOLE, c.whole), (AHEAD, c.whole && c.ahead), (FILM, c.film), (OPEN_TASK, open), (NO_OPEN_TASK, !open), (MEMORY, c.memory), (CHINESE, !c.english), (ENGLISH, c.english), (WIPE_ALONG, c.wipe_step)])
     }
 
     /// `marks`: something of ours is on the screen. `past`: something was.
@@ -368,7 +393,7 @@ pub fn write_text(path: &Path, text: &str) -> Result<()> {
 mod tests {
     use super::*;
 
-    const ALL: Case = Case { screens: true, small: true, parts: false, twice: false, precise: false, ask_first: true, elevated: false, whole: false, ahead: false, film: false, open_task: false, memory: true, records: true, english: false, short_wait: false, wipe_step: true };
+    const ALL: Case = Case { screens: true, small: true, parts: false, twice: false, precise: false, ask_first: true, elevated: false, whole: false, ahead: false, film: false, open_task: false, memory: true, records: true, english: false, short_wait: false, wipe_step: true, compact: false, omit_marks: false, omit_history: false, ground: false };
 
     fn folder(name: &str) -> Home {
         let dir = std::env::temp_dir().join(format!("sayhand-{name}-{}", std::process::id()));

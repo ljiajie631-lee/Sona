@@ -122,16 +122,23 @@ pub struct Ask {
     pub link: Option<Link>,
     /// The user is still talking: only the beginning of the newest sentence is known.
     pub open: bool,
+    /// UIA text-only fast-path: keep full tools, coordinate space & conversation link, but omit the full-screen JPEG.
+    pub skip_image: bool,
+    pub delta: bool,
+    pub task_case: Option<Case>,
+    pub sharp: bool,
+    /// UIA-verified interactive control boxes in `size` coordinates; clicks landing inside skip redundant `second_look` zoom calls.
+    pub uia_boxes: Vec<[i32; 4]>,
 }
 
 impl Ask {
     pub fn images(&self) -> usize {
-        self.frame.is_some() as usize + self.back.len() + self.views.len() + self.film.as_ref().is_some_and(|f| !f.px.is_empty()) as usize
+        ((self.frame.is_some() && !self.skip_image && !self.delta) as usize) + self.back.len() + self.views.len() + self.film.as_ref().is_some_and(|f| !f.px.is_empty()) as usize
     }
 
     /// A question that only needs the words.
     pub fn quick(text: String, marks: (bool, bool)) -> Self {
-        Self { frame: None, cross: None, back: vec![], text, marks, views: vec![], film: None, think: false, plain: false, size: (1920, 1080), scale: 1.0, link: None, open: false }
+        Self { frame: None, cross: None, back: vec![], text, marks, views: vec![], film: None, think: false, plain: false, size: (1920, 1080), scale: 1.0, link: None, open: false, skip_image: false, delta: false, task_case: None, sharp: false, uia_boxes: vec![] }
     }
 }
 
@@ -577,10 +584,18 @@ impl Vision {
         // the whole screen comes last: on it the model says where to press
         if let Some(url) = &see.now {
             content.extend(picture(format!("Screen now, {}x{} pixels:", a.size.0, a.size.1), url));
+        } else if a.delta {
+            content.push(json!({"type":"input_text","text":format!("Use full-screen coordinates {}x{}. If context is missing use look_closer.",a.size.0,a.size.1)}));
+        } else if a.skip_image {
+            content.push(json!({"type": "input_text", "text": format!(
+                "Screen coordinate space is {}x{} pixels. Screenshot omitted in UIA fast mode to save tokens and latency; act directly using the Foreground window UIA coordinates above (or hotkeys/open_app), or call look_closer if you need to see the actual screen image.",
+                a.size.0, a.size.1
+            )}));
         }
         input.push(json!({"role": "user", "content": content}));
-        set("instructions", json!(self.prompts.main(self.case)));
-        set("tools", tools(&self.prompts, self.case));
+        let case = a.task_case.unwrap_or(self.case);
+        set("instructions", json!(self.prompts.main(case)));
+        set("tools", tools(&self.prompts, case));
         set("input", json!(input));
         b
     }
@@ -767,7 +782,17 @@ impl Vision {
     }
 
     /// Where on this enlarged part of the screen the thing really is. None: it says that it is not there.
+    fn look_holds(&self, ledger: &crate::ledger::Ledger) -> Vec<Hold> {
+        if let Some(g) = &self.provider.grounding {
+            return g.reserve(ledger).into_iter().collect();
+        }
+        (0..self.provider.second_look_times).filter_map(|_| ledger.hold(&self.provider.model, "", 1)).collect()
+    }
+
     async fn find(&self, picture: &str, (w, h): (u32, u32), what: &str, hold: Hold) -> Result<Option<(f64, f64)>> {
+        if let Some(g) = &self.provider.grounding {
+            return g.find(picture, (w, h), what, hold).await.map_err(|_| anyhow::anyhow!("locator returned no usable response"));
+        }
         let p = &self.prompts;
         let places = self.places();
         let (across, down) = if places == Places::Thousandths { GRID } else { (w, h) };
@@ -776,7 +801,7 @@ impl Vision {
         let body = json!({"model": self.provider.model, "reasoning": {"effort": "none"}, "tool_choice": "required", "instructions": p.tool("second_look"),
             "tools": second_look_tools(p), "input": [{"role": "user", "content": content}]});
         let r = self.whole_answer(body).await?;
-        hold.settle(token_cost(&self.provider.model, &self.provider.price, "", &r["usage"]), json!({"model": self.provider.model, "second_look": true, "usage": r["usage"]}));
+        self.book(hold, &self.provider.model, "second_look", "", &r);
         let called = |name: &str| r["output"].as_array().into_iter().flatten().find(|o| o["type"] == "function_call" && o["name"] == name);
         let Some(call) = called("point") else {
             return if called("not_here").is_some() { Ok(None) } else { bail!("no clear answer") };
@@ -803,7 +828,7 @@ impl Vision {
             let (tx, rx) = std::sync::mpsc::channel();
             let (size, from) = ((frame.w, frame.h), (frame.x, frame.y));
             let whole = Whole { screen: size, sent: size, scale: view.scale(frame.display) as f64, limit: me.limit() };
-            let holds = (0..me.provider.second_look_times).filter_map(|_| ledger.hold(&me.provider.model, "", 0)).collect();
+            let holds = me.look_holds(&ledger);
             let (me, log) = (me.clone(), log.clone());
             tasks.spawn(async move {
                 let (seen, mut entry) = me.look(whole, frame, (at.0 - from.0, at.1 - from.1), &what, holds).await;
@@ -849,11 +874,14 @@ impl Vision {
         let agreed = tokio::time::timeout(SECOND_LOOK, asking).await;
         let to = votes.pick(agreed.as_ref().is_ok_and(|ok| *ok));
         let (over, failed) = (agreed.is_ok(), trouble.len());
-        let mut entry = json!({"ms": t0.elapsed().as_millis() as u64, "moved": [to.0 - at.0, to.1 - at.1], "agreed": agreed.ok(), "trouble": trouble});
+        let mut entry = json!({"grounding": self.provider.grounding.is_some(), "ms": t0.elapsed().as_millis() as u64, "moved": [to.0 - at.0, to.1 - at.1], "agreed": agreed.ok(), "trouble": trouble});
         if votes.missed > 0 {
             entry["not_here"] = json!(votes.missed);
         }
         let seen = match () {
+            // A separate service is never allowed to turn an uncertain result into a click.
+            _ if self.provider.grounding.is_some() && (votes.said.is_empty() || !over ||
+                to.0 < 0 || to.1 < 0 || to.0 >= whole.sent.0 as i32 || to.1 >= whole.sent.1 as i32) => Seen::NotThere,
             // who did not answer has not said so
             _ if over && votes.missed > votes.said.len() + failed => Seen::NotThere,
             _ if votes.said.is_empty() => Seen::Unclear,
@@ -886,26 +914,30 @@ impl Vision {
     async fn read(&self, mut a: Ask, hold: Hold, size: &mut (u32, u32), on: &mut impl FnMut((u32, u32), ModelEv), later: &mut Later, looked: &Looked) -> Result<ModelEv> {
         let mut row = Row::default();
         let t0 = Instant::now();
-        let (quality, frame, cross, back, views, film) = (self.quality, a.frame.clone(), a.cross, std::mem::take(&mut a.back), std::mem::take(&mut a.views), a.film.take());
+        let (quality, frame, cross, back, views, film, skip_image, uia_boxes) = (self.quality, a.frame.clone(), a.cross, std::mem::take(&mut a.back), std::mem::take(&mut a.views), a.film.take(), a.skip_image, std::mem::take(&mut a.uia_boxes));
+        let delta = a.delta;
         let silent = self.silence(if a.think || self.ponders() { SILENT_THINKING } else { SILENT });
         *size = a.size;
         let whole = a.size;
         // what counts in thousandths does not care how large the picture is; in eco mode downscale to save visual tokens
         let encoded_in = frame.as_ref().filter(|_| self.places() == Places::Thousandths).map_or(whole, |f| {
-            if self.provider.eco { f.size_in(crate::config::ECO_OTHER_HEIGHT) } else { crops::kept(f.w, f.h, 1.0) }
+            if self.provider.eco && !a.sharp { f.size_in(crate::config::ECO_OTHER_HEIGHT) } else { crops::kept(f.w, f.h, 1.0) }
         });
         // what a service of the user's own takes for a question nobody knows, so there it is up to the model to say what is small
-        let (times, rows) = (self.provider.second_look_times, self.provider.api == Api::DeepSeek);
+        let rows = self.provider.api == Api::DeepSeek;
+        let ground = self.provider.grounding.is_some() && !a.sharp;
         // with a look before every press this one would be the second for the same thing
-        let twice = frame.clone().filter(|_| self.provider.second_look && !self.provider.precise).map(|f| (Whole { screen: (f.w, f.h), sent: whole, scale: a.scale, limit: self.limit() }, f));
+        let twice = frame.clone().filter(|_| !skip_image && !self.provider.precise && (ground || self.provider.grounding.is_none() && self.provider.second_look)).map(|f| (Whole { screen: (f.w, f.h), sent: whole, scale: a.scale, limit: self.limit() }, f));
         let see = tokio::task::spawn_blocking(move || {
             let mut see = Pictures { back: back.iter().map(|(id, jpeg)| (*id, url(jpeg))).collect(), ..Pictures::default() };
             if let Some(f) = frame {
-                let now = match cross {
-                    Some(at) => crops::crossed(&f, at, encoded_in, quality)?,
-                    None => f.jpeg_in(quality, encoded_in)?,
-                };
-                see.now = Some(url(&now));
+                if !skip_image && !delta {
+                    let now = match cross {
+                        Some(at) => crops::crossed(&f, at, encoded_in, quality)?,
+                        None => f.jpeg_in(quality, encoded_in)?,
+                    };
+                    see.now = Some(url(&now));
+                }
                 see.views = views.into_iter().map(|v| v.jpeg(&f, quality).map(|j| (v, url(&j)))).collect::<Result<_>>()?;
             }
             see.film = film.map(|s| {
@@ -945,6 +977,7 @@ impl Vision {
             }
         };
 
+        let mut need_image = false;
         let mut reader = if self.lenient() { Reader::lenient() } else { Reader::default() };
         let mut hold = Some(hold);
         loop {
@@ -972,7 +1005,7 @@ impl Vision {
                     let usage = json!({"in": u["input_tokens"], "cached": u["input_tokens_details"]["cached_tokens"], "written": u["input_tokens_details"]["cache_write_tokens"],
                         "out": u["output_tokens"], "thought": u["output_tokens_details"]["reasoning_tokens"], "kb": kb, "encoded_ms": encoded, "headers_ms": headers, "server_ms": server});
                     if let Some(h) = hold.take() {
-                        let mut info = json!({"model": self.provider.model, "tier": tier, "usage": usage});
+                        let mut info = json!({"model": self.provider.model, "tier": tier, "usage": usage, "uia": skip_image, "delta": delta});
                         if self.auth.plan().is_some() {
                             info["worth"] = json!(worth);
                         }
@@ -1020,13 +1053,28 @@ impl Vision {
                     let mut came = vec![];
                     let read = reader.feed(&e, &mut |e| came.push(e));
                     for e in came {
+                        if need_image { continue; }
+                        if skip_image {
+                            // Do not aim or click outside the listed control centers on a text-only turn.
+                            if matches!(e, ModelEv::Aim { .. }) { continue; }
+                            if let ModelEv::Call { action, call, .. } = &e
+                                && (action.grabs() || matches!(action, Action::Drag { .. }) ||
+                                    action.point().is_some_and(|p| !crate::uia::hits_control(&uia_boxes, p))) {
+                                need_image = true;
+                                on(*size, ModelEv::Call { action: Action::LookCloser { part: None }, call: call.clone(), target: None });
+                                continue;
+                            }
+                        }
                         let small = match &e {
-                            ModelEv::Call { action, target: Some(t), .. } => t.small | (rows && row.close(action.point(), size.0)) | in_menu_bar(&t.what),
+                            ModelEv::Call { action, target: Some(t), .. } => {
+                                let grounded = action.point().is_some_and(|pt| crate::uia::hits_control(&uia_boxes, pt));
+                                !grounded && (ground || t.small | (rows && row.close(action.point(), size.0)) | in_menu_bar(&t.what))
+                            }
                             _ => false,
                         };
                         match (e, twice.as_ref().filter(|_| small)) {
                             (ModelEv::Call { action, call, target: Some(t) }, Some((whole, f)))
-                                if let Some(h) = hold.as_ref().map(|h| (0..times).filter_map(|_| h.another(&self.provider.model, "", 0)).collect::<Vec<_>>()).filter(|h| !h.is_empty()) =>
+                                if let Some(h) = hold.as_ref().map(|h| self.look_holds(h.ledger())).filter(|h| ground || !h.is_empty()) =>
                             {
                                 later.push_back(Box::pin(self.clone().look_twice(*whole, f.clone(), action, call, t, h, looked.clone())));
                             }
@@ -1578,5 +1626,107 @@ mod tests {
         assert!(vision.told(&json!({"type": "error", "status": 401, "error": {"code": "x"}})).is_ok() && line.number().is_none() && plan.stopped().is_none());
         drop((vision, line));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn independent_grounding_remaps_a_crop_and_refuses_uncertain_clicks() {
+        let dir = std::env::temp_dir().join(format!("sona-look-{}",std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.toml");
+        std::fs::write(&path, "[model]\ngrounding_service='fixture'\n[service.fixture]\nurl='http://127.0.0.1:11434/v1'\nmodel='vision'\n").unwrap();
+        let cfg = crate::config::Config::load(&path,None,None).unwrap();
+        let ledger = Ledger::open(&dir.join("costs.jsonl"), Budget::default(), Default::default()).unwrap().on_plan(true);
+        let whole = Whole { screen:(1920,1080), sent:(854,480), scale:1., limit:Limit::Known };
+        let frame = Arc::new(crate::frame::tests::flat(1920,1080,10));
+        let at = (420,250);
+        let correct = whole.on_whole(&whole.near(at), (56.,88.));
+        assert_ne!(correct,at);
+        for i in 0..4 {
+            let mut g = crate::grounding::Grounder::configured(&cfg).unwrap();
+            g.transport = Some(match i {
+                0 => |req| {
+                    let body: Value = serde_json::from_slice(req.body().unwrap().as_bytes().unwrap()).unwrap();
+                    let parts = &body["messages"][1]["content"];
+                    assert!(parts[0]["text"].as_str().unwrap().ends_with("Target: Save"));
+                    assert!(parts[1]["image_url"]["url"].as_str().unwrap().starts_with("data:image/jpeg;base64,"));
+                    Ok(json!({"choices":[{"message":{"content":r#"{"x":56,"y":88}"#}}]}))
+                },
+                1 => |_| Ok(json!({"choices":[{"message":{"content":r#"{"not_here":true}"#}}]})),
+                2 => |_| Ok(json!({"choices":[{"message":{"content":r#"{"x":99999,"y":9}"#}}]})),
+                _ => |_| anyhow::bail!("test failure"),
+            });
+            let provider = Provider { grounding:Some(Arc::new(g)), ..Provider::default() };
+            let v = Vision { http: client().unwrap(), auth: Auth::Key(crate::key::Key::fake("test")), provider, quality: 75, prompts: Arc::default(), case: Case { small:true, ground:true, ..Default::default() }, line:None };
+            let holds = v.look_holds(&ledger);
+            assert_eq!(holds.len(),1);
+            let (seen,log) = v.look(whole,frame.clone(),at,"Save",holds).await;
+            assert_eq!(seen,if i==0 { Seen::At(correct) } else { Seen::NotThere }, "{log}");
+        }
+        drop(ledger);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn delta_only_is_one_image_and_keeps_full_coordinates() {
+        let vision = Vision { http: client().unwrap(), auth: Auth::Key(crate::key::Key::fake("test")), provider: Provider::default(), quality: 75, prompts: Arc::default(), case: Case { small:true, ..Default::default() }, line:None };
+        let whole = Whole { screen:(1920,1080), sent:(854,480), scale:1., limit:Limit::Known };
+        let v = whole.changed([128,128,256,192]).unwrap();
+        let mut ask = Ask { frame: Some(Arc::new(crate::frame::tests::flat(1920,1080,9))), size:whole.sent, delta:true, views:vec![v.clone()], ..Ask::quick("next".into(), (false,false)) };
+        assert_eq!(ask.images(), 1);
+        ask.views.clear();
+        let body = vision.body(&ask, &Pictures { views:vec![(v, "patch".into())], ..Default::default() });
+        let parts = body["input"][0]["content"].as_array().unwrap();
+        assert_eq!(parts.iter().filter(|p| p["type"]=="input_image").count(), 1);
+        assert_eq!(parts[2][ONCE],true);
+        assert!(parts.last().unwrap()["text"].as_str().unwrap().contains("854x480"));
+    }
+
+    #[test]
+    fn eco_fixed_prefix_is_smaller_and_dynamic_data_stays_in_input() {
+        for api in [Api::OpenAi, Api::DeepSeek] {
+            let p = Prompts::of(api);
+            assert!(p.stock(api));
+            let c = Case { small: true, parts: api != Api::OpenAi, twice: api != Api::OpenAi, whole: true, ask_first: true, memory: true, records: true, film: true, wipe_step: api == Api::OpenAi, ..Default::default() };
+            let compact = Case { compact: true, ..c };
+            let quiet = compact.for_task("打开文件夹", false, false);
+            let fixed = |case| json!({"instructions": p.main(case), "tools": tools(&p,case)}).to_string().len();
+            println!("{api:?}: {} -> {} UTF-8 bytes", fixed(c), fixed(quiet));
+            assert!(fixed(quiet) * 100 < fixed(c) * 70);
+            let more = compact.for_task("圈出刚才的菜单", false, false);
+            let has = |case, name| tools(&p,case).as_array().unwrap().iter().any(|t| t["name"] == name);
+            for n in ["draw","label","look_back"] { assert!(!has(quiet,n) && has(more,n)); }
+            for n in ["act","ask_confirm","reply","done","look_closer","remember"] { assert!(has(quiet,n)); }
+            assert!(p.main(quiet).contains("ask_confirm") && !p.main(quiet).contains("{{"));
+            assert!(has(compact.for_task("下一步", true, false), "erase") || c.wipe_step);
+            assert_eq!(p.main(quiet), p.main(compact.for_task("按下确认", false, false)));
+        }
+    }
+
+    #[test]
+    fn uia_fast_mode_omits_screenshot_while_keeping_tools_and_link() {
+        let vision = Vision {
+            http: client().unwrap(),
+            auth: Auth::Key(crate::key::Key::fake("test")),
+            provider: Provider::default(),
+            quality: 75,
+            prompts: Arc::default(),
+            case: Case { small: true, ..Case::default() },
+            line: None,
+        };
+        let ask = Ask {
+            frame: Some(Arc::new(crate::frame::tests::flat(64, 36, 9))),
+            size: (768, 480),
+            skip_image: true,
+            link: Some(Link { conn: 1, from: Some(Place { conn: 1, response: "r0".into(), lane: "l".into() }), results: vec![], thinking: false }),
+            ..Ask::quick("点一下保存".into(), (false, false))
+        };
+        assert_eq!(ask.images(), 0);
+        let body = vision.body(&ask, &Pictures::default());
+        assert_eq!(body["previous_response_id"], json!("r0"));
+        let tools = body["tools"].as_array().unwrap();
+        assert!(tools.iter().any(|t| t["name"] == "look_closer"), "escape hatch tool must stay available");
+        let content = body["input"][0]["content"].as_array().unwrap();
+        assert!(!content.iter().any(|c| c["type"] == "input_image"), "zero images sent in UIA fast mode");
+        assert!(content.iter().any(|c| c["text"].as_str().is_some_and(|t| t.contains("UIA fast mode") && t.contains("768x480"))));
     }
 }

@@ -17,6 +17,11 @@ film = true                        # the model may ask what came and went on the
 # max_parallel = 3                 # openai: 1. Concurrent requests while the user is speaking
 hedge_ms = 2500                    # send a second request when one shows no activity for this long, and further ones later and later
 eco = false                        # save tokens: disable double-sends and speculative calls, use standard tier, lower screenshot height, batch-prune old screenshots while preserving prompt cache
+local_commands = true              # Eco: exact, single typed or push-to-talk commands run locally
+uia = true                         # Eco: use accessible foreground controls for simple actions
+grounding_service = ""             # optional [service.<id>] for small click targets, OpenAI-compatible Chat Completions
+grounding_model = ""               # blank uses the model of that service
+# grounding_price = {input = 0.15, cached = 0.03, output = 0.6}  # optional USD per million tokens
 
 [provider.openai]
 auth = "api_key"                   # api_key | chatgpt: use a ChatGPT plan, after `sayhand login`

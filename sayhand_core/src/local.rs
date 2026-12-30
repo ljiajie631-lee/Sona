@@ -1,0 +1,189 @@
+//! Closed, single-intent commands. Never interpret user text as a path, URL or shell argument.
+//! Native actions can only be constructed here; they are not model tools.
+use crate::action::Action;
+use std::os::windows::process::CommandExt;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use windows::Win32::Media::Audio::{Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender};
+use windows::Win32::System::Com::{CLSCTX_ALL, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Shutdown::LockWorkStation;
+use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+use windows::core::PCWSTR;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Native {
+    App(&'static str),
+    Site(&'static str),
+    Volume(Level),
+    Brightness(Level),
+    Mute(bool),
+    Lock,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Level {
+    Set(u8),
+    Change(i8),
+}
+
+fn level(s: &str, kind: &str) -> Option<Level> {
+    let s = s.strip_prefix('把').unwrap_or(s).strip_prefix(kind)?;
+    match s {
+        "调高" | "调大" | "调高一点" | "调大一点" | "加一点" | "加" => Some(Level::Change(5)),
+        "调低" | "调小" | "调低一点" | "调小一点" | "减一点" | "减" => Some(Level::Change(-5)),
+        _ => {
+            let n = ["调到", "设为", "设置为", "调至"].iter().find_map(|p| s.strip_prefix(p))?;
+            let n = n.trim();
+            let n = n.strip_suffix(['%', '％']).unwrap_or(n).trim_end();
+            if n.is_empty() || n.len() > 3 || !n.bytes().all(|b| b.is_ascii_digit()) { return None }
+            n.parse().ok().filter(|v| *v <= 100).map(Level::Set)
+        }
+    }
+}
+
+pub fn parse(words: &str, ask_first: bool) -> Option<Action> {
+    let s = words.trim().trim_end_matches(['。', '！', '!', '.']).trim_end().to_ascii_lowercase();
+    if s.len() > 96 || s.contains(['\n','\r']) { return None }
+    let s = ["请帮我", "帮我", "请", "please "].iter().find_map(|p| s.strip_prefix(p)).unwrap_or(&s).trim_start();
+    let keys = match s {
+        "复制" | "复制选中内容" | "copy" => "ctrl+c",
+        "粘贴" | "paste" => "ctrl+v",
+        "剪切" | "cut" => "ctrl+x",
+        "全选" | "select all" => "ctrl+a",
+        "撤销" | "undo" => "ctrl+z",
+        "重做" | "redo" => "ctrl+y",
+        "保存" | "save" if !ask_first => "ctrl+s",
+        "切换窗口" | "切换应用" | "上一个窗口" | "switch window" => "alt+tab",
+        "显示桌面" | "回到桌面" | "回桌面" | "show desktop" => "win+d",
+        "最大化窗口" | "最大化当前窗口" => "win+up",
+        "最小化窗口" | "最小化当前窗口" => "win+down",
+        "截图" | "区域截图" | "打开截图工具" | "take a screenshot" => "win+shift+s",
+        "打开资源管理器" | "打开文件资源管理器" | "open file explorer" => "win+e",
+        "打开系统设置" | "打开windows设置" | "open settings" => "win+i",
+        "打开任务管理器" | "open task manager" => "ctrl+shift+esc",
+        _ => "",
+    };
+    if !keys.is_empty() { return Some(Action::Hotkey { keys: keys.into() }) }
+    use Native::*;
+    let op = match s {
+        "打开记事本" | "启动记事本" | "打开notepad" | "open notepad" => App("notepad.exe"),
+        "打开计算器" | "启动计算器" | "open calculator" => App("calc.exe"),
+        "打开画图" | "open paint" => App("mspaint.exe"),
+        "打开github" | "打开 github" | "open github" => Site("https://github.com/"),
+        "打开百度" => Site("https://www.baidu.com/"),
+        "打开哔哩哔哩" | "打开b站" => Site("https://www.bilibili.com/"),
+        "打开chatgpt" | "打开 chatgpt" | "open chatgpt" => Site("https://chatgpt.com/"),
+        "锁屏" | "锁定电脑" | "锁定屏幕" | "lock screen" => Lock,
+        "静音" | "电脑静音" | "mute" => Mute(true),
+        "取消静音" | "解除静音" | "unmute" => Mute(false),
+        "调高音量" | "调大音量" | "声音大一点" | "volume up" => Volume(Level::Change(5)),
+        "调低音量" | "调小音量" | "声音小一点" | "volume down" => Volume(Level::Change(-5)),
+        "调高亮度" | "调亮屏幕" | "brightness up" => Brightness(Level::Change(5)),
+        "调低亮度" | "调暗屏幕" | "brightness down" => Brightness(Level::Change(-5)),
+        _ => level(s, "音量").map(Volume).or_else(|| level(s, "亮度").map(Brightness))?,
+    };
+    Some(Action::Local(op))
+}
+
+fn system_dir() -> Option<std::path::PathBuf> {
+    let mut buf = [0; 512];
+    let n = unsafe { GetSystemDirectoryW(Some(&mut buf)) } as usize;
+    (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]).into())
+}
+
+fn audio(op: Native) -> windows::core::Result<()> {
+    unsafe {
+        let init = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let result = (|| {
+            let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let volume: IAudioEndpointVolume = devices.GetDefaultAudioEndpoint(eRender, eConsole)?.Activate(CLSCTX_ALL, None)?;
+            let val = match op {
+                Native::Mute(mute) => return volume.SetMute(mute, std::ptr::null()),
+                Native::Volume(Level::Set(n)) => n as f32 / 100.0,
+                Native::Volume(Level::Change(n)) => volume.GetMasterVolumeLevelScalar()? + n as f32 / 100.0,
+                _ => unreachable!(),
+            };
+            volume.SetMasterVolumeLevelScalar(val.clamp(0., 1.), std::ptr::null())
+        })();
+        if init.is_ok() { CoUninitialize(); }
+        result
+    }
+}
+
+// WMI is available on many internal laptop panels. A missing provider is a local failure.
+fn brightness(level: Level) -> Option<bool> {
+    let (relative, value) = match level {
+        Level::Change(n) => ("1", i32::from(n)),
+        Level::Set(n) => ("0", i32::from(n)),
+    };
+    let script = r#"
+$ErrorActionPreference = 'Stop'
+$b = Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightness -Filter 'Active=TRUE' | Select-Object -First 1
+if (!$b) { exit 1 }
+$m = Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods | Where-Object { $_.InstanceName -eq $b.InstanceName } | Select-Object -First 1
+$v = [int]$env:SONA_LEVEL
+if ($env:SONA_RELATIVE -eq '1') { $v += $b.CurrentBrightness }
+$r = Invoke-CimMethod -InputObject $m -MethodName WmiSetBrightness -Arguments @{ Timeout=[uint32]0; Brightness=[byte][Math]::Max(0,[Math]::Min(100,$v)) }
+if ($r.ReturnValue -ne 0) { exit 1 }
+"#;
+    let mut p = Command::new(system_dir()?.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("SONA_RELATIVE", relative).env("SONA_LEVEL", value.to_string())
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .creation_flags(0x08000000).spawn().ok()?;
+    let until = Instant::now() + Duration::from_secs(4);
+    loop {
+        if let Some(status) = p.try_wait().ok()? { return Some(status.success()) }
+        if Instant::now() > until {
+            let _ = p.kill();
+            let _ = p.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+impl Native {
+    pub fn label(self) -> String {
+        match self {
+            Self::App(name) => format!("打开 {name}"),
+            Self::Site(url) => format!("打开 {url}"),
+            Self::Lock => "锁屏".into(),
+            Self::Brightness(_) => "调节亮度".into(),
+            Self::Volume(_) => "调节音量".into(),
+            Self::Mute(true) => "静音".into(),
+            Self::Mute(false) => "取消静音".into(),
+        }
+    }
+
+    pub fn execute(self) -> bool {
+        match self {
+            Self::App(name) => system_dir().is_some_and(|dir| Command::new(dir.join(name)).spawn().is_ok()),
+            Self::Site(url) => {
+                let wide: Vec<_> = url.encode_utf16().chain([0]).collect();
+                unsafe { ShellExecuteW(None, None, PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+            }
+            Self::Lock => unsafe { LockWorkStation().is_ok() },
+            Self::Brightness(v) => brightness(v) == Some(true),
+            Self::Mute(_) | Self::Volume(_) => audio(self).is_ok(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn exact_only_no_shell_or_compound_intents() {
+        for text in ["别打开记事本", "打开记事本然后复制", "打开计算器？", "复制并发送", "打开https://example.org", "打开记事本\n锁屏", "保存", "按回车", "音量调到101", "亮度调到-2", "把亮度调到50;exit"] {
+            assert_eq!(parse(text, true), None, "{text}");
+        }
+        for text in ["请帮我打开记事本。", "复制", "切换窗口", "打开 GitHub", "截图", "Lock screen", "音量调低一点", "取消静音"] {
+            assert!(parse(text, true).is_some(), "{text}");
+        }
+        assert_eq!(parse("把亮度调到45%", true), Some(Action::Local(Native::Brightness(Level::Set(45)))));
+        assert_eq!(parse("把音量设为0", true), Some(Action::Local(Native::Volume(Level::Set(0)))));
+        assert!(Action::from_fields("local", &Default::default()).is_none());
+    }
+}

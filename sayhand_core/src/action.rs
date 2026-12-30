@@ -53,6 +53,7 @@ pub enum Action {
     Scroll { x: i32, y: i32, down: bool, notches: i32 },
     Type { text: String },
     Hotkey { keys: String },
+    Local(crate::local::Native),
     /// win, name, enter as one step; the executor checks the screen in between.
     OpenApp { name: String },
     /// Between two steps of one answer: the next one comes this long after the one before.
@@ -293,7 +294,7 @@ impl Action {
     /// Done with mouse or keyboard, or time that has to go by before the next step or the next picture.
     pub fn by_hand(&self) -> bool {
         self.point().is_some()
-            || matches!(self, Self::Type { .. } | Self::Hotkey { .. } | Self::OpenApp { .. } | Self::Pause { .. } | Self::Wait { on: WaitFor::Screen } | Self::Hold { .. } | Self::Release)
+            || matches!(self, Self::Local(_) | Self::Type { .. } | Self::Hotkey { .. } | Self::OpenApp { .. } | Self::Pause { .. } | Self::Wait { on: WaitFor::Screen } | Self::Hold { .. } | Self::Release)
     }
 
     /// Where the pointer has to go first.
@@ -371,6 +372,7 @@ impl Action {
             Self::Scroll { down, notches, .. } => format!("向{}滚动 {notches} 格", if *down { "下" } else { "上" }),
             Self::Type { text } => format!("输入“{text}”"),
             Self::Hotkey { keys } => format!("按 {keys}"),
+            Self::Local(op) => op.label(),
             Self::OpenApp { name } => format!("打开程序“{name}”"),
             Self::Pause { ms } => format!("暂停 {} 秒", *ms as f64 / 1000.0),
             Self::Wait { on: WaitFor::Screen } => "等画面停稳".into(),
@@ -415,6 +417,7 @@ impl Action {
             Self::Scroll { x, y, down, notches } => format!("scroll({x}, {y}, {}, {notches})", if *down { "down" } else { "up" }),
             Self::Type { text } => format!("type_text({text:?})"),
             Self::Hotkey { keys } => format!("hotkey({keys})"),
+            Self::Local(op) => format!("local({op:?})"),
             Self::OpenApp { name } => format!("open_app({name:?})"),
             Self::Pause { ms } => format!("pause({ms})"),
             Self::Wait { on } => format!("wait({on:?})"),
@@ -568,11 +571,14 @@ pub fn tools(p: &Prompts, case: Case) -> Value {
     let xy = json!({"x": int, "y": int});
     // a model that finds small things only at the second look says what it is after, and whether it is small. In words first: that alone
     // makes it hit more often
-    let pressed = if case.parts {
-        let mut all = json!({"target": {"type": "string", "description": p.tool("target")}, "small": {"type": "boolean", "description": p.tool("small")}, "x": int, "y": int});
-        if !case.twice {
-            all.as_object_mut().expect("object").shift_remove("small");
+    let pressed = if case.parts || case.ground {
+        let target = if case.parts { p.tool("target") } else { "简短描述要点击的控件和位置" };
+        let mut all = json!({"target": {"type": "string", "description": target}});
+        if case.twice {
+            all["small"] = json!({"type": "boolean", "description": if case.parts { p.tool("small") } else { "细小或密集的按钮" }});
         }
+        all["x"] = int.clone();
+        all["y"] = int.clone();
         all
     } else {
         xy.clone()
@@ -647,7 +653,12 @@ pub fn tools(p: &Prompts, case: Case) -> Value {
     if case.screens {
         all.push(f("switch_display", json!({"screen": int})));
     }
-    all.push(f("look_back", json!({"pages": {"type": "array", "items": int}})));
+    if case.omit_marks {
+        all.retain(|tool| !tool["name"].as_str().is_some_and(draws));
+    }
+    if !case.omit_history {
+        all.push(f("look_back", json!({"pages": {"type": "array", "items": int}})));
+    }
     if case.records {
         all.push(f("past_days", json!({"from": string, "to": string})));
     }

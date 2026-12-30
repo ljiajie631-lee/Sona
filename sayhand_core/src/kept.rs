@@ -55,6 +55,11 @@ impl Kept {
         Self { memory, preferences: "".into(), stamp: None, cleared, wish: Cell::new(None), done: Cell::new((0, 0)), busy: Default::default(), leaving: false }
     }
 
+    // Exact local commands contain neither a lasting preference nor a need for a model summary.
+    pub(super) fn local(&self, task: u64, heard: usize) {
+        self.done.set((task, heard));
+    }
+
     /// Something is being written, or will be in a moment.
     pub(super) fn pending(&self) -> bool {
         self.wish.get().is_some() || self.busy.lock().unwrap().contains(&true)
@@ -74,6 +79,15 @@ impl Kept {
     /// Some users want another program than the one everybody means.
     pub(super) fn any(&self) -> bool {
         !self.preferences.is_empty()
+    }
+
+    // Only purely stylistic instructions can be honored without interpreting them.
+    // In particular, a preference for fewer prompts never disables ask_first.
+    pub(super) fn requires_planning(&self) -> bool {
+        static STYLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(
+            r"(?ix)^(?:以后|今后)?(?:请)?(?:尽量)?(?:减少(?:让我|需要我|要我)?确认(?:的东西|的次数|次数)?|少(?:一点)?(?:让我)?确认|(?:请)?用(?:简体)?中文(?:回复|回答)|(?:回复|回答)(?:简短|简洁)(?:一点)?|ask\ for\ confirmation\ less\ often|keep\ replies\ short)[。.!！]?$"
+        ).expect("style preference grammar"));
+        memory::items(&self.preferences).iter().any(|p| !STYLE.is_match(p.trim()))
     }
 
     fn list(&self) -> String {
@@ -360,5 +374,17 @@ impl Agent {
         self.task.steps.push(Step { flight, call, private: true, mark: true, ..Step::plain(id, &a.describe(), &a.label(), &result) });
         (self.task.engaged, self.task.touched) = (true, Instant::now());
         self.ask("looked back");
+    }
+}
+
+#[test]
+fn local_commands_defer_to_action_preferences() {
+    let mut k = Kept::new(None);
+    assert!(!k.requires_planning());
+    k.preferences = "以后尽量减少确认次数。\n用中文回复".into();
+    assert!(!k.requires_planning());
+    for s in ["操作之前都要确认", "不要打开记事本", "尽量减少确认，保存前除外", "回答简短\n不要用快捷键"] {
+        k.preferences = s.into();
+        assert!(k.requires_planning(), "{s}");
     }
 }
