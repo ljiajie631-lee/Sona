@@ -1,12 +1,18 @@
-# Build artifacts & compiled binaries (build from source via `python tools/build_native.py`)
+# Build artifacts, compiled binaries & runtime-unpacked copies (build via `python tools/build_native.py`)
 sayhand_core/target/
 sayhand_bin/*.exe
 sayhand_bin/*.com
 sayhand_bin/*.bak
 sayhand_bin/logs/
+sayhand_bin/defaults/
+sayhand_bin/prompts/
+sayhand_bin/SETTINGS.md
+sayhand_bin/设置说明.md
 sayhand_bin/settings.toml
 Sona.exe
 SonaDesk.exe
+ui/Sona.exe
+ui/SonaDesk.exe
 
 # Local pristine upstream asset backups (not redistributed)
 sayhand_core/assets_orig/

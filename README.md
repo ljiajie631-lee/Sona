@@ -10,7 +10,7 @@ Windows 11 本地离线语音与桌面 AI 助手：本机离线中英流式语�
 - **原生桌面视觉操控**：继承自 SayHand 的纯视觉规划、非独占虚拟指针（用户操作键鼠即自动让权）、局部像素复核与精确点击。
 - **本机离线语音听写**：内置本地 HTTP 离线 ASR 服务（`ui/local_asr_server.py`），支持 X-ASR 中英流式、Whisper Base 多语、Silero VAD 与 Vosk 中文轻量模型，启动自动异步预热并支持可热重载的本地热词纠偏表（`ui/asr_hotwords.json`），录音在本地完成转写，不上传原始音频。
 - **多模型支持**：支持 OpenAI API、ChatGPT 订阅（独立 `Sona` 凭据隔离与设置内实时订阅模型切换）、DeepSeek API 及自定义 OpenAI / Anthropic 兼容接口，凭据通过 Windows DPAPI 本地加密保存。
-- **省流模式与 Token 优化**：支持一键开启省流模式（关闭双发与抢跑、精简固定提示词与工具前缀约 68%–72%、零成本预建连、跳过纯回复复查与无意义后台小请求、缓存友好的分批历史截图裁剪、本机开始菜单 0-Token 秒开任意应用与快捷指令、原生 Windows UIA 控件树及剪贴板/纯问答 0 截图快通道、ChatGPT/OpenAI 快慢双模型自动路由 `gpt-6-luna` + 主力模型安全升级，以及可选独立定位模型），并在「省流与用量」中实时查看今日 Token、快模型路由次数、缓存命中率与估算费用。
+- **省流模式与 Token 优化**：支持一键开启省流模式（关闭双发与抢跑、精简固定提示词与工具前缀约 68%–72%、零成本预建连、跳过纯回复复查与无意义后台小请求、缓存友好的分批历史截图裁剪、本机开始菜单 0-Token 秒开任意应用/网页搜索与系统指令、原生 Windows UIA 深度控件树及剪贴板/纯问答 0 截图快通道、ChatGPT/OpenAI 快慢双模型自动路由 `gpt-6-luna` + 主力模型安全升级，以及可选独立定位模型），并在「省流与用量」中实时查看今日 Token、快模型路由次数、缓存命中率与估算费用。
 - **顶栏悬浮交互**：在 SayHand 基础上重构了悬浮图标、展开交互与设置页，并支持在设置中实时调整悬浮窗大小。
 
 ## 构建与运行
@@ -39,6 +39,5 @@ python tools/build_native.py --test
 
 - **[Lenfaa/SayHand](https://github.com/Lenfaa/SayHand)**（MIT License，Copyright (c) 2026 Lenfaa）
 - **[k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)**（Apache-2.0）、**[Gilgamesh-J/X-ASR](https://github.com/Gilgamesh-J/X-ASR)**、**[openai/whisper](https://github.com/openai/whisper)**（MIT）、**[snakers4/silero-vad](https://github.com/snakers4/silero-vad)**（MIT）、**[alphacep/vosk-api](https://github.com/alphacep/vosk-api)**
-- **[skevy/wobble](https://github.com/skevy/wobble)**（MIT）
 
 本项目遵循 **MIT License**，详见 [LICENSE](LICENSE)。

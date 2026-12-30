@@ -24,7 +24,7 @@ pub enum Button {
 /// The pointer here is the user's own one. Every call returns false when Windows refused the event (for example the target window runs as administrator).
 pub trait InputSink: Send {
     // Dry runs and simulations never dispatch a native system command.
-    fn local(&mut self, _op: crate::local::Native) -> bool { true }
+    fn local(&mut self, _op: &crate::local::Native) -> bool { true }
     fn cursor(&self) -> (i32, i32);
     fn move_to(&mut self, x: i32, y: i32) -> bool;
     fn button(&mut self, b: Button, down: bool) -> bool;
@@ -199,7 +199,7 @@ fn normalized(v: i32, origin: i32, size: i32) -> i32 {
 }
 
 impl InputSink for RealInput {
-    fn local(&mut self, op: crate::local::Native) -> bool { op.execute() }
+    fn local(&mut self, op: &crate::local::Native) -> bool { op.execute() }
 
     fn cursor(&self) -> (i32, i32) {
         let mut p = POINT::default();

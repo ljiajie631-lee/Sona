@@ -11,11 +11,12 @@ use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
 use windows::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
 use windows::core::PCWSTR;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Native {
     App(&'static str),
     Installed(&'static str, &'static str),
     Site(&'static str),
+    Search { engine: &'static str, query: String, url: String },
     Volume(Level),
     Brightness(Level),
     Mute(bool),
@@ -41,6 +42,70 @@ fn level(s: &str, kind: &str) -> Option<Level> {
             n.parse().ok().filter(|v| *v <= 100).map(Level::Set)
         }
     }
+}
+
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push('+');
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn web_search(original: &str) -> Option<Native> {
+    let raw = original.trim().trim_end_matches(['。', '！', '!', '.']).trim();
+    if raw.is_empty() || raw.chars().count() > 80 || raw.contains(['\n', '\r', ';', '|']) {
+        return None;
+    }
+    let stripped = ["请帮我", "帮我", "请", "please ", "Please "]
+        .iter()
+        .find_map(|p| raw.strip_prefix(p))
+        .unwrap_or(raw)
+        .trim_start();
+    // Never intercept compound commands or local/in-app search instructions.
+    const REJECT: &[&str] = &[
+        "然后", "并且", "再把", "再点", "再打开", "屏幕", "当前", "这个", "那个",
+        "这里", "文件", "文件夹", "电脑里", "设置里", "微信里", "页面里", "网页里", "://",
+    ];
+    if REJECT.iter().any(|k| stripped.contains(k)) {
+        return None;
+    }
+    let lower = stripped.to_ascii_lowercase();
+    let prefixes: &[(&str, &str, &str)] = &[
+        ("百度一下", "百度", "https://www.baidu.com/s?wd="),
+        ("百度搜索", "百度", "https://www.baidu.com/s?wd="),
+        ("用百度搜", "百度", "https://www.baidu.com/s?wd="),
+        ("百度搜", "百度", "https://www.baidu.com/s?wd="),
+        ("谷歌搜索", "Google", "https://www.google.com/search?q="),
+        ("用谷歌搜", "Google", "https://www.google.com/search?q="),
+        ("谷歌搜", "Google", "https://www.google.com/search?q="),
+        ("google ", "Google", "https://www.google.com/search?q="),
+        ("在github上搜", "GitHub", "https://github.com/search?q="),
+        ("在github搜", "GitHub", "https://github.com/search?q="),
+        ("github搜索", "GitHub", "https://github.com/search?q="),
+        ("github搜", "GitHub", "https://github.com/search?q="),
+        ("必应搜索", "Bing", "https://www.bing.com/search?q="),
+        ("必应搜", "Bing", "https://www.bing.com/search?q="),
+        ("bing ", "Bing", "https://www.bing.com/search?q="),
+        ("网页搜索", "网页", "https://www.bing.com/search?q="),
+        ("上网搜", "网页", "https://www.bing.com/search?q="),
+        ("搜一下", "网页", "https://www.bing.com/search?q="),
+        ("搜索", "网页", "https://www.bing.com/search?q="),
+        ("search ", "Web", "https://www.bing.com/search?q="),
+    ];
+    let (prefix, engine, base) = prefixes.iter().find(|(p, _, _)| lower.starts_with(p))?;
+    let query = stripped.get(prefix.len()..)?.trim().trim_start_matches([':', '：']).trim();
+    if query.is_empty() || query.chars().count() > 64 || query.contains(['?', '？']) {
+        return None;
+    }
+    let url = format!("{base}{}", percent_encode(query));
+    Some(Native::Search { engine, query: query.into(), url })
 }
 
 pub fn parse(words: &str, ask_first: bool) -> Option<Action> {
@@ -100,6 +165,8 @@ pub fn parse(words: &str, ask_first: bool) -> Option<Action> {
         _ => {
             if let Some(op) = level(s, "音量").map(Volume).or_else(|| level(s, "亮度").map(Brightness)) {
                 op
+            } else if let Some(op) = web_search(words) {
+                op
             } else if !cfg!(test)
                 && let Some(app_q) = ["打开", "启动", "open ", "launch "].iter().find_map(|p| s.strip_prefix(p)).map(str::trim)
                 && let Some((name, aumid)) = crate::start_menu::find_installed_static(app_q)
@@ -119,13 +186,13 @@ fn system_dir() -> Option<std::path::PathBuf> {
     (n > 0 && n < buf.len()).then(|| String::from_utf16_lossy(&buf[..n]).into())
 }
 
-fn audio(op: Native) -> windows::core::Result<()> {
+fn audio(op: &Native) -> windows::core::Result<()> {
     unsafe {
         let init = CoInitializeEx(None, COINIT_MULTITHREADED);
         let result = (|| {
             let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
             let volume: IAudioEndpointVolume = devices.GetDefaultAudioEndpoint(eRender, eConsole)?.Activate(CLSCTX_ALL, None)?;
-            let val = match op {
+            let val = match *op {
                 Native::Mute(mute) => return volume.SetMute(mute, std::ptr::null()),
                 Native::Volume(Level::Set(n)) => n as f32 / 100.0,
                 Native::Volume(Level::Change(n)) => volume.GetMasterVolumeLevelScalar()? + n as f32 / 100.0,
@@ -172,10 +239,11 @@ if ($r.ReturnValue -ne 0) { exit 1 }
 }
 
 impl Native {
-    pub fn label(self) -> String {
+    pub fn label(&self) -> String {
         match self {
             Self::App(name) | Self::Installed(name, _) => format!("打开 {name}"),
             Self::Site(url) => format!("打开 {url}"),
+            Self::Search { engine, query, .. } => format!("{engine}搜索 {query}"),
             Self::Lock => "锁屏".into(),
             Self::Brightness(_) => "调节亮度".into(),
             Self::Volume(_) => "调节音量".into(),
@@ -184,7 +252,7 @@ impl Native {
         }
     }
 
-    pub fn execute(self) -> bool {
+    pub fn execute(&self) -> bool {
         match self {
             Self::App(name) => system_dir().is_some_and(|dir| Command::new(dir.join(name)).spawn().is_ok()),
             Self::Installed(_, aumid) => {
@@ -196,8 +264,15 @@ impl Native {
                 let wide: Vec<_> = url.encode_utf16().chain([0]).collect();
                 unsafe { ShellExecuteW(None, None, PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL).0 as isize > 32 }
             }
+            Self::Search { url, .. } => {
+                if !url.starts_with("https://") {
+                    return false;
+                }
+                let wide: Vec<_> = url.encode_utf16().chain([0]).collect();
+                unsafe { ShellExecuteW(None, None, PCWSTR(wide.as_ptr()), None, None, SW_SHOWNORMAL).0 as isize > 32 }
+            }
             Self::Lock => unsafe { LockWorkStation().is_ok() },
-            Self::Brightness(v) => brightness(v) == Some(true),
+            Self::Brightness(v) => brightness(*v) == Some(true),
             Self::Mute(_) | Self::Volume(_) => audio(self).is_ok(),
         }
     }
@@ -208,7 +283,7 @@ mod tests {
     use super::*;
     #[test]
     fn exact_only_no_shell_or_compound_intents() {
-        for text in ["别打开记事本", "打开记事本然后复制", "打开计算器？", "复制并发送", "打开https://example.org", "打开记事本\n锁屏", "保存", "按回车", "音量调到101", "亮度调到-2", "把亮度调到50;exit"] {
+        for text in ["别打开记事本", "打开记事本然后复制", "打开计算器？", "复制并发送", "打开https://example.org", "打开记事本\n锁屏", "保存", "按回车", "音量调到101", "亮度调到-2", "把亮度调到50;exit", "在设置里搜索字体", "搜索文件", "百度一下Rust然后复制"] {
             assert_eq!(parse(text, true), None, "{text}");
         }
         for text in ["请帮我打开记事本。", "复制", "切换窗口", "打开 GitHub", "截图", "Lock screen", "音量调低一点", "取消静音", "新建标签页", "关闭标签页", "左分屏", "下一首", "刷新页面"] {
@@ -218,6 +293,22 @@ mod tests {
         assert_eq!(parse("关闭窗口", false), Some(Action::Hotkey { keys: "alt+f4".into() }));
         assert_eq!(parse("把亮度调到45%", true), Some(Action::Local(Native::Brightness(Level::Set(45)))));
         assert_eq!(parse("把音量设为0", true), Some(Action::Local(Native::Volume(Level::Set(0)))));
+        assert_eq!(
+            parse("帮我百度一下 Rust 异步", true),
+            Some(Action::Local(Native::Search {
+                engine: "百度",
+                query: "Rust 异步".into(),
+                url: "https://www.baidu.com/s?wd=Rust+%E5%BC%82%E6%AD%A5".into(),
+            }))
+        );
+        assert_eq!(
+            parse("GitHub搜 SayHand", true),
+            Some(Action::Local(Native::Search {
+                engine: "GitHub",
+                query: "SayHand".into(),
+                url: "https://github.com/search?q=SayHand".into(),
+            }))
+        );
         assert!(Action::from_fields("local", &Default::default()).is_none());
     }
 }

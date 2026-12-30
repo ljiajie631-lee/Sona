@@ -11,14 +11,14 @@ use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Accessibility::*;
-use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowTextW};
+use windows::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId};
 
 /// Internal BFS walk budget inside the UIA worker thread.
 const WALK_BUDGET_MS: u64 = 55;
 /// Hard ceiling the caller waits for the UIA worker thread before moving on.
 const HARD_WAIT_MS: u64 = 65;
-const MAX_DEPTH: usize = 7;
-const MAX_VISITED: usize = 260;
+const MAX_DEPTH: usize = 12;
+const MAX_VISITED: usize = 340;
 const MAX_CONTROLS: usize = 32;
 const MAX_NAME_CHARS: usize = 36;
 /// Minimum interactive controls required to trust UIA-only execution without a screenshot.
@@ -268,6 +268,7 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
                 UIA_IsPasswordPropertyId,
                 UIA_IsOffscreenPropertyId,
                 UIA_HasKeyboardFocusPropertyId,
+                UIA_ProcessIdPropertyId,
             ] {
                 let _ = cache.AddProperty(prop);
             }
@@ -289,6 +290,45 @@ fn worker_loop(rx: mpsc::Receiver<Job>) {
     }
 }
 
+unsafe fn try_push_control(
+    el: &IUIAutomationElement,
+    dx0: i32,
+    dy0: i32,
+    dx1: i32,
+    dy1: i32,
+    controls: &mut Vec<Control>,
+) {
+    let offscreen = unsafe { el.CachedIsOffscreen() }.map(|b| b.as_bool()).unwrap_or(false);
+    let enabled = unsafe { el.CachedIsEnabled() }.map(|b| b.as_bool()).unwrap_or(true);
+    let password = unsafe { el.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(true);
+    if offscreen || !enabled || password {
+        return;
+    }
+    let Ok(ct) = (unsafe { el.CachedControlType() }) else { return };
+    let focused = unsafe { el.CachedHasKeyboardFocus() }.map(|b| b.as_bool()).unwrap_or(false);
+    let role = role_name(ct).or_else(|| (focused && ct == UIA_DocumentControlTypeId).then_some("Input"));
+    let Some(role) = role else { return };
+    let Ok(r) = (unsafe { el.CachedBoundingRectangle() }) else { return };
+    if !rect_visible(r, dx0, dy0, dx1, dy1) {
+        return;
+    }
+    let raw_name = unsafe { el.CachedName() }.map(|b| String::from_utf16_lossy(&b)).unwrap_or_default();
+    let name = clip_clean(&raw_name, MAX_NAME_CHARS);
+    if name.is_empty() && !(role == "Input" && focused) {
+        return;
+    }
+    let rect = [r.left.max(dx0), r.top.max(dy0), r.right.min(dx1), r.bottom.min(dy1)];
+    let dup = controls.iter().any(|c| {
+        c.role == role
+            && c.name == name
+            && (c.rect[0] - rect[0]).abs() <= 6
+            && (c.rect[1] - rect[1]).abs() <= 6
+    });
+    if !dup {
+        controls.push(Control { role, name, rect, focused });
+    }
+}
+
 unsafe fn scan_once(auto: &IUIAutomation, walker: &IUIAutomationTreeWalker, cache: &IUIAutomationCacheRequest, hwnd: HWND, display: [i32; 4]) -> Snapshot {
     let t0 = Instant::now();
     let deadline = t0 + Duration::from_millis(WALK_BUDGET_MS);
@@ -307,6 +347,28 @@ unsafe fn scan_once(auto: &IUIAutomation, walker: &IUIAutomationTreeWalker, cach
     let (dx0, dy0, dx1, dy1) = (display[0], display[1], display[0] + display[2], display[1] + display[3]);
     let mut controls: Vec<Control> = Vec::with_capacity(MAX_CONTROLS);
     let mut queue: VecDeque<(IUIAutomationElement, usize)> = VecDeque::new();
+
+    // Focused-element anchor: penetrates deep browser/Electron DOM trees (depth 12–25) in ~1–3ms.
+    let mut win_pid = 0u32;
+    let _ = unsafe { GetWindowThreadProcessId(hwnd, Some(&mut win_pid)) };
+    if win_pid != 0
+        && let Ok(focused_el) = unsafe { auto.GetFocusedElementBuildCache(cache) }
+        && unsafe { focused_el.CachedProcessId() }.ok() == Some(win_pid as i32)
+    {
+        unsafe { try_push_control(&focused_el, dx0, dy0, dx1, dy1, &mut controls) };
+        let mut anchor = focused_el;
+        for _ in 0..2 {
+            if let Ok(parent) = unsafe { walker.GetParentElementBuildCache(&anchor, cache) }
+                && unsafe { parent.CachedProcessId() }.ok() == Some(win_pid as i32)
+            {
+                anchor = parent;
+            } else {
+                break;
+            }
+        }
+        queue.push_back((anchor, 1));
+    }
+
     queue.push_back((root, 0));
     let mut visited = 0usize;
     let mut capped = false;
@@ -319,33 +381,7 @@ unsafe fn scan_once(auto: &IUIAutomation, walker: &IUIAutomationTreeWalker, cach
         visited += 1;
 
         if depth > 0 {
-            let offscreen = unsafe { el.CachedIsOffscreen() }.map(|b| b.as_bool()).unwrap_or(false);
-            let enabled = unsafe { el.CachedIsEnabled() }.map(|b| b.as_bool()).unwrap_or(true);
-            let password = unsafe { el.CachedIsPassword() }.map(|b| b.as_bool()).unwrap_or(true);
-            if !offscreen && enabled && !password {
-                if let Ok(ct) = unsafe { el.CachedControlType() }
-                    && let Some(role) = role_name(ct)
-                    && let Ok(r) = unsafe { el.CachedBoundingRectangle() }
-                    && rect_visible(r, dx0, dy0, dx1, dy1)
-                {
-                    let focused = unsafe { el.CachedHasKeyboardFocus() }.map(|b| b.as_bool()).unwrap_or(false);
-                    let raw_name = unsafe { el.CachedName() }.map(|b| String::from_utf16_lossy(&b)).unwrap_or_default();
-                    let name = clip_clean(&raw_name, MAX_NAME_CHARS);
-                    let keep = !name.is_empty() || (role == "Input" && focused);
-                    if keep {
-                        let rect = [r.left.max(dx0), r.top.max(dy0), r.right.min(dx1), r.bottom.min(dy1)];
-                        let dup = controls.iter().any(|c| {
-                            c.role == role
-                                && c.name == name
-                                && (c.rect[0] - rect[0]).abs() <= 6
-                                && (c.rect[1] - rect[1]).abs() <= 6
-                        });
-                        if !dup {
-                            controls.push(Control { role, name, rect, focused });
-                        }
-                    }
-                }
-            }
+            unsafe { try_push_control(&el, dx0, dy0, dx1, dy1, &mut controls) };
         }
 
         if depth < MAX_DEPTH {

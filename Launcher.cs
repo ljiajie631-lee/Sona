@@ -33,7 +33,6 @@ static class SonaDeskLauncher
 
         string[] fallbacks = new[]
         {
-            @"G:\python study\tools\pythonw.exe",
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "pyw.exe"),
         };
         foreach (string f in fallbacks)

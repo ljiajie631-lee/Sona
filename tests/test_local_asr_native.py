@@ -118,6 +118,16 @@ class LocalASRAndNativeSonaTests(unittest.TestCase):
         port = srv.start(warmup=False)
         try:
             self.assertTrue(asr_mod["is_server_healthy"]("127.0.0.1", port))
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=5) as r:
+                health = json.loads(r.read().decode("utf-8"))
+            self.assertEqual(health["status"], "ok")
+            self.assertIn("warmed", health)
+            self.assertGreaterEqual(health["hotwords"], 20)
+            self.assertEqual(
+                asr_mod["apply_hotwords"]("把显影 sonar desk 改成吉皮提和迪普西克"),
+                "把Sona 改成GPT和DeepSeek",
+            )
+            self.assertEqual(asr_mod["apply_hotwords"]("查看显影液配方"), "查看显影液配方")
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/models", timeout=5) as r:
                 models = json.loads(r.read().decode("utf-8"))
             ids = [item["id"] for item in models["data"]]

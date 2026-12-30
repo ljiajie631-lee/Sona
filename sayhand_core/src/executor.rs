@@ -1023,7 +1023,7 @@ impl Executor {
         match a {
             Action::Hotkey { keys } => self.hotkey(keys)?,
             Action::Local(op) => {
-                if !self.practice && !self.body.local(*op) {
+                if !self.practice && !self.body.local(op) {
                     return Err(Kind::Failed(("local command unavailable", "系统不支持或未能执行这条本地指令")));
                 }
             }
