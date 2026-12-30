@@ -664,6 +664,7 @@ impl Agent {
                 self.unname();
             }
         }
+        self.checkpoint_request(words);
         // all of it was known while the user was still talking
         if !first && !new.contains(char::is_alphanumeric) && self.confirm.is_none() && !over {
             return self.all_said(new);

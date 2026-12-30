@@ -333,7 +333,7 @@ const WORDS = {
     appearance: "外观与浮窗", theme: "外观主题", "theme-auto": "跟随系统", "theme-light": "浅色", "theme-dark": "深色",
     idleOpacity: "待机透明度", auto_hide: "空闲贴边半隐藏", "about-auto_hide": "完全空闲约 24 秒且鼠标远离时，将顶栏图标轻贴边缘收起，鼠标靠近即刻弹出。",
     fullscreen_hide: "全屏自动隐身", "about-fullscreen_hide": "看全屏视频、PPT 演示或全屏游戏时自动隐藏浮窗，退出全屏或呼出语音时恢复。",
-    prefsTab: "自定义指令", historyTab: "最近记录", rerun: "重跑", noHistory: "暂无近期任务记录", editHotwords: "编辑本地语音热词表",
+    vaultTab: "记忆与任务", prefsTab: "自定义指令", historyTab: "最近记录", rerun: "重跑", noHistory: "暂无近期任务记录", editHotwords: "编辑本地语音热词表",
     locator: "独立定位模型", locHelp: "主模型规划点击位置，定位模型只接收目标描述和局部截图。选择支持图片输入的 Chat Completions 服务。留空或关闭即可沿用主模型。",
     locNew: "新增定位服务", locOff: "沿用主模型", locAddress: "接口地址", locKey: "本机可留空", locService: "定位服务", locEnabled: "仅在省流模式开启时生效。", locNote: "保存后，局部截图会发送至所选地址。远程调用可能另外收费。",
     tokens: "今日用量", inputCount: "输入", outputCount: "输出", cachedCount: "缓存命中", localCount: "本地操作", uiaCount: "无图快通道", groundCount: "独立定位", refreshUsage: "刷新", savedLoc: "已保存定位设置", details: "详情", costHint: "按模型返回值汇总。订阅显示等值估算，缺失用量的请求不计入 Token。",
@@ -354,7 +354,7 @@ const WORDS = {
     appearance: "Appearance", theme: "Theme", "theme-auto": "System", "theme-light": "Light", "theme-dark": "Dark",
     idleOpacity: "Idle opacity", auto_hide: "Edge auto-tuck", "about-auto_hide": "Gently tuck the floating island to the screen edge after ~24s of idle time.",
     fullscreen_hide: "Hide in fullscreen", "about-fullscreen_hide": "Automatically hide the floating island over fullscreen video, presentations, or games.",
-    prefsTab: "Instructions", historyTab: "Recent tasks", rerun: "Rerun", noHistory: "No recent task history yet", editHotwords: "Edit local speech hotwords",
+    vaultTab: "Memory", prefsTab: "Instructions", historyTab: "Recent tasks", rerun: "Rerun", noHistory: "No recent task history yet", editHotwords: "Edit local speech hotwords",
     locator: "Click locator", locHelp: "The planner chooses a target. A vision model receives just the target description and a cropped image via Chat Completions.",
     locNew: "Add locator service", locOff: "Use planner", locAddress: "Base URL", locKey: "Optional locally", locService: "Service", locEnabled: "Requires Eco mode to be enabled.", locNote: "Crops go to the selected service. Remote calls may cost extra.",
     tokens: "Today", inputCount: "Input", outputCount: "Output", cachedCount: "Cached", localCount: "Local actions", uiaCount: "Zero-image", groundCount: "Locator calls", refreshUsage: "Refresh", savedLoc: "Locator saved", details: "Details", costHint: "Reported tokens only. Plan prices are estimates. Missing usage is excluded from token totals.",
@@ -986,7 +986,7 @@ const PAGES = {
         state.rows.filter((r) => r.id === "eco").map((r) => el("div",{class:"row"},
           el("button",{class:"fill eco-link",id:"eco-details",onclick:openEco},w("efficiency"),icon("more")),seg(r))),
         state.rows.filter((r) => r.id === "pointer").map((r) => choice(r)),
-        state.prefs && el("button", { class: "row", id: "prefs", onclick: () => move({ page: "prefs", prefsTab: "prefs" }) }, el("span", {}, w("prefs")), el("span", { class: "note" }, state.prefs.lines.length || ""), icon("more")),
+        state.prefs && el("button", { class: "row", id: "prefs", onclick: () => move({ page: "prefs", prefsTab: "prefs" }) }, el("span", {}, w("prefs") + " · " + w("vaultTab")), el("span", { class: "note" }, state.prefs.lines.length || ""), icon("more")),
         el("button", { class: "row", id: "appearance", onclick: () => move({ page: "appearance" }) }, el("span", {}, w("appearance")), el("span", { class: "note" }, w("theme-" + (state.theme || "auto"))), icon("more")),
         el("div", { class: "row" }, el("span", { class: "fill", style: "flex:1" }, w("language")), seg(langs()))),
       el("button", { class: "usage-bar", id: "usage-bar", title: usageTip, onclick: openEco },
@@ -1057,11 +1057,11 @@ const PAGES = {
     const ideas = w("ideas").filter(([, text]) => !p.lines.some((l) => { const [a, b] = text.split("…"); return b === undefined ? l === text : l.startsWith(a) && l.endsWith(b); }) && text.length < n);
     const ptab = view.prefsTab || "prefs";
     const hist = Array.isArray(state.history) ? state.history : [];
-    const switcher = seg({ id: "ptab", name: "prefs", value: ptab, options: [["prefs", "prefsTab"], ["history", "historyTab"]], press: (v) => move({ prefsTab: v }) }, "wide");
+    const switcher = seg({ id: "ptab", name: "prefs", value: ptab, options: [["prefs", "prefsTab"], ["history", "historyTab"], ["vault", "vaultTab"]], press: (v) => { move({ prefsTab: v }); if (v === "vault") vaultSend("list"); } }, "wide");
     return [
-      el("h1", {}, w(ptab === "history" ? "historyTab" : "prefs")),
+      el("h1", {}, w(ptab === "vault" ? "vaultTab" : ptab === "history" ? "historyTab" : "prefs")),
       switcher,
-      ptab === "history" ? [
+      ptab === "vault" ? vaultPage() : ptab === "history" ? [
         el("div", { class: "lines" }, hist.length ? hist.map((h, idx) =>
           el("div", { class: "hist-row", id: "h-" + idx },
             el("div", { class: "hist-info" }, el("b", { title: h.text }, h.text), el("small", {}, h.at)),
@@ -1201,7 +1201,51 @@ function grab() {
   draw();
 }
 
+let vaultData = null, candidates = [], draft = "", editing = 0, importing = false;
+const vaultSend = (op, id = 0, value = "") => tell("vault", { op, id, text: value });
+function vaultPage() {
+  if (!vaultData) return el("div", { class: "lines" }, text("重新加载", () => vaultSend("list")));
+  const button = (label, onclick) => el("button", { class: "hist-run", onclick }, label);
+  const row = (...children) => el("div", { style: "display:flex;flex-wrap:wrap;gap:6px;margin:8px 0" }, children);
+  const hint = (s) => el("div", { style: "font-size:12px;line-height:1.55;color:var(--sub);overflow-wrap:anywhere" }, s);
+  const remove = (label, op, id) => button(label, ev => {
+    if (ev.currentTarget.textContent === label) ev.currentTarget.textContent = "确认" + label;
+    else vaultSend(op, id);
+  });
+  const edit = (value, id = 0) => {
+    draft = value; editing = id; draw(true);
+    document.getElementById("vaultInput")?.focus();
+  };
+  const input = el("input", { id: "vaultInput", maxlength: 500, value: draft, placeholder: "输入偏好，或写下任务目标、文件和下一步", oninput: e => draft = e.target.value });
+  const send = op => vaultSend(op, editing, draft);
+  const entries = [...vaultData.entries].reverse().sort((a,b) => Number(b.id === vaultData.active) - Number(a.id === vaultData.active));
+  const card = e => {
+    const active = e.id === vaultData.active;
+    return el("section", { style: "padding:12px 0;border-top:1px solid var(--line);overflow-wrap:anywhere" },
+      hint([active ? "● 当前任务" : e.task ? "任务" : "长期记忆", e.source, e.updated].join(" · ")),
+      el("div", { style: "margin:5px 0;font-size:15px;user-select:text" }, e.text),
+      e.events.length > 0 && el("details", { open: active }, el("summary", {}, "最近进度 · " + e.events.length),
+        [...e.events].reverse().map(x => hint(x.at + " · " + ({ Request:"请求", Ended:"结束", Progress:"手记", Interrupted:"中断" })[x.phase] + (x.steps ? " · " + x.steps + " 步" : "") + " · " + x.detail))),
+      row(e.task && button(active ? "暂停记录" : "设为当前", () => vaultSend("select", active ? 0 : e.id)),
+        button("修订", () => edit(e.text, e.id)), e.events.length > 0 && remove("清进度", "reset", e.id), remove("删除", "delete", e.id)));
+  };
+  return el("div", { class: "lines" },
+    row(button("刷新", () => vaultSend("list")), button(importing ? "关闭预览" : "预览 Codex 摘要", () => {
+      if (importing) { importing = false; candidates = []; draw(true); } else vaultSend("preview");
+    })),
+    hint("本机加密。长期记忆和当前任务会随请求发给所选模型。新建即启用，持续记录最近 6 条请求、状态或手记，重启后仍生效。请勿填写敏感信息。"),
+    el("div", { class: "line" }, input),
+    editing ? row(button("保存修订", () => send("edit")), button("取消", () => edit("")))
+      : row(button("记住", () => send("note")), button("新建任务", () => send("task")), vaultData.active && button("补充进度", () => vaultSend("progress", vaultData.active, draft))),
+    importing && [hint("仅预览，逐条核对后导入。可先选取修改，再点记住。共 " + candidates.length + " 条"),
+      candidates.map(s => el("div", { class: "hist-row" }, el("div", { style:"flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px" }, s), button("选取", () => edit(s)), button("导入", () => vaultSend("codex", 0, s))))],
+    entries.length ? entries.map(card) : hint("还没有条目。新建任务后，可说“继续当前任务，先告诉我上次到哪了”。"),
+    entries.length > 0 && row(remove("清空本页记录", "erase", 0)));
+}
 function move(to) {
+  if ((to.page && to.page !== "prefs") || (to.prefsTab && to.prefsTab !== "vault")) {
+    vaultData = null; candidates = []; draft = ""; editing = 0; importing = false;
+  }
   if (view.grab) tell("grab", { on: false });
   const from = view.page;
   const other = to.page && to.page !== from;
@@ -1400,6 +1444,16 @@ const SAYS = {
   full(m) {
     for (const x of m.services) Object.assign(state.services.find((y) => y.id === x.id) || {}, { full: x.full });
     if (["home", "model", "custom"].includes(view.page) && document.activeElement?.tagName !== "INPUT") draw();
+  },
+  vault(m) {
+    if (view.page !== "prefs" || view.prefsTab !== "vault") return;
+    vaultData = m.data;
+    draft = ""; editing = 0; candidates = []; importing = false;
+    draw(true);
+  },
+  candidates(m) {
+    if (view.page !== "prefs" || view.prefsTab !== "vault") return;
+    candidates = m.lines; importing = true; draw(true);
   },
   pasted(m) {
     if (document.getElementById("key") && !view.busy) move({ key: m.text, wrong: "" });

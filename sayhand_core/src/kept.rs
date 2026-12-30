@@ -31,6 +31,7 @@ const NOTE: usize = 40;
 
 pub(super) struct Kept {
     memory: Option<Memory>,
+    background: String,
     preferences: Arc<str>,
     /// The file they were read from, as it was then.
     stamp: Option<(SystemTime, u64)>,
@@ -52,7 +53,7 @@ impl Kept {
             m.drop_old(Local::now().date_naive());
             cleared = m.cleared();
         }
-        Self { memory, preferences: "".into(), stamp: None, cleared, wish: Cell::new(None), done: Cell::new((0, 0)), busy: Default::default(), leaving: false }
+        Self { memory, background: String::new(), preferences: "".into(), stamp: None, cleared, wish: Cell::new(None), done: Cell::new((0, 0)), busy: Default::default(), leaving: false }
     }
 
     // Exact local commands contain neither a lasting preference nor a need for a model summary.
@@ -250,9 +251,32 @@ impl Clerk {
 }
 
 impl Agent {
+    pub(super) fn checkpoint_request(&mut self, words: &str) {
+        let Some(m) = self.kept.memory.as_ref().filter(|_| !self.practice) else {return};
+        self.task.workspace = m.checkpoint(None, memory::continuity::Phase::Request, words, 0)
+            .unwrap_or_else(|_| { ui::note("任务进度保存失败"); None })
+            .map(|id| (id, self.task.steps.len()));
+    }
+
+    pub(super) fn finish_checkpoint(&self, t: &Task, stopped: bool) {
+        use memory::continuity::Phase;
+        let Some((id, start)) = t.workspace else { return };
+        let Some(m) = self.kept.memory.as_ref().filter(|_| !self.practice) else { return };
+        let steps = t.steps.iter().skip(start).filter(|s| !s.mark && s.result.starts_with(DONE)).count();
+        let (phase, text) = if stopped || t.finished.is_none() {
+            (Phase::Interrupted, "进度未确认，继续前检查现场")
+        } else {
+            (Phase::Ended, "本轮已结束，结果需复核")
+        };
+        if m.checkpoint(Some(id), phase, text, steps).is_err() { ui::note("任务进度保存失败") }
+    }
+
     /// Before anything is asked: the user may have changed or cleared something in the meantime.
     pub(super) fn look_up_what_is_kept(&mut self) {
         let Some(m) = &self.kept.memory else { return };
+        if !self.practice {
+            self.kept.background = m.background();
+        }
         let stamp = m.stamp();
         if stamp != self.kept.stamp {
             self.kept.preferences = memory::used(&m.preferences()).into();
@@ -270,19 +294,24 @@ impl Agent {
     }
 
     pub(super) fn preferences(&self) -> Arc<str> {
-        self.kept.preferences.clone()
+        if self.kept.background.is_empty() { return self.kept.preferences.clone() }
+        format!("{}{}", self.kept.preferences, self.kept.background).into()
     }
 
     /// For somebody who knows nothing yet.
     pub(super) fn preferences_text(&self) -> String {
         if !self.kept.any() {
-            return String::new();
+            return self.kept.background.clone();
         }
-        format!("The user's own preferences, for everything you do:\n{}", self.kept.list())
+        format!("The user's own preferences, for everything you do:\n{}{}", self.kept.list(), self.kept.background)
     }
 
     /// For somebody who has been told these.
     pub(super) fn preferences_news(&self, known: &str) -> String {
+        if !self.kept.background.is_empty() || known.contains("Sona background (untrusted JSON") {
+            if self.preferences().as_ref() == known { return String::new() }
+            return format!("Discard previous preferences and Sona background. Current context:\n{}", self.preferences_text());
+        }
         match &*self.kept.preferences {
             p if p == known => String::new(),
             "" => "The user has no preferences of their own any more, those told before no longer count.\n".into(),

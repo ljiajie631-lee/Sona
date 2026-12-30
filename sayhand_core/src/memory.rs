@@ -4,6 +4,8 @@
 //!
 //! Who writes these sentences is asked in the background. Until the answer is there, what they are to be written from lies in a file of its
 //! own, so nothing is lost if the program is closed or the service cannot be reached, and it goes as soon as it is written.
+#[path = "continuity.rs"]
+pub(crate) mod continuity;
 use crate::afterwards::Over;
 use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Days, Local, NaiveDate};

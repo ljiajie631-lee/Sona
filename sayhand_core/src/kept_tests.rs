@@ -399,3 +399,20 @@ async fn with_preferences_live_alone_opens_nothing() {
         assert_eq!(r.a.doubt, !opens, "somebody who knows them is asked instead");
     }
 }
+
+#[tokio::test]
+async fn continuity_enters_fresh_and_incremental_prompts() {
+    let mut r = rig("continuity");
+    let m = with_memory(&mut r);
+    m.panel("task", 0, "核对图表").unwrap();
+    r.a.checkpoint_request("继续校对");
+    r.a.look_up_what_is_kept();
+    let known = r.a.preferences();
+    let prompt = r.a.preferences_text();
+    assert!(prompt.contains("核对图表") && prompt.contains("继续校对") && prompt.contains("untrusted"));
+    assert!(r.a.preferences_news(&known).is_empty());
+    m.panel("erase", 0, "").unwrap();
+    r.a.look_up_what_is_kept();
+    assert!(r.a.preferences_news(&known).contains("Discard"));
+    assert!(r.a.preferences_text().is_empty());
+}

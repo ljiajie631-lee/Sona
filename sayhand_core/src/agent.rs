@@ -319,6 +319,7 @@ impl Step {
 
 struct Task {
     id: u64,
+    workspace: Option<(u64, usize)>,
     heard: String,
     steps: Vec<Step>,
     /// Last speech or finished step.
@@ -424,6 +425,7 @@ impl Task {
         let now = Instant::now();
         Self {
             id,
+            workspace: None,
             heard: String::new(),
             steps: vec![],
             touched: now,
@@ -3520,6 +3522,8 @@ impl Agent {
     fn finish(&mut self) {
         if self.task.finished.is_none() {
             self.task.ends();
+            self.finish_checkpoint(&self.task, self.halted);
+            self.task.workspace = None;
             let halted = self.halted;
             // what the user has called off does not come back with the next small thing they want
             self.task.was = self.name.take().filter(|_| !self.halted);
@@ -4213,6 +4217,7 @@ impl Agent {
         }
         (task.back, task.waiting) = (vec![], None);
         let ending = if task.finished.is_some() { FINISHED } else if stopped { STOPPED } else { "It was not finished." };
+        self.finish_checkpoint(&task, stopped);
         self.put_on_record(&task, (task.heard.len(), task.steps.len()), ending);
         self.kept.known();
         self.past.push_back(Past { at: Instant::now(), task, ending });

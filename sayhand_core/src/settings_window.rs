@@ -643,6 +643,18 @@ impl Window {
                 }
             }
             // whoever is at work reads these again by itself
+            "vault" => {
+                let result = if s("op") == "preview" {
+                    crate::memory::continuity::preview()
+                } else {
+                    crate::memory::Memory::usual(0).ok_or_else(|| anyhow::anyhow!("用户目录不可用"))
+                        .and_then(|db| db.panel(s("op"), m["id"].as_u64().unwrap_or(0), s("text")))
+                };
+                match result {
+                    Ok(reply) => self.say(&reply),
+                    Err(e) => complain(&format!("记忆中心：{e}")),
+                }
+            }
             "prefs" => {
                 let all = |k: &str| Some(m[k].as_array()?.iter().filter_map(|l| l.as_str().map(String::from)).collect::<Vec<_>>());
                 let done = self.app.accounts().set_preferences(all("was").as_deref(), &all("now").unwrap_or_default());
