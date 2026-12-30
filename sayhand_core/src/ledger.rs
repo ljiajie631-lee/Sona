@@ -119,6 +119,7 @@ pub struct UsageSummary {
     pub uia: u64,
     pub delta: u64,
     pub grounding: u64,
+    pub fast_routed: u64,
     pub partial: u64,
     pub cancelled: u64,
     pub input_tokens: u64,
@@ -146,6 +147,7 @@ impl UsageSummary {
             "uia": self.uia,
             "delta": self.delta,
             "grounding": self.grounding,
+            "fast_routed": self.fast_routed,
             "partial": self.partial,
             "cancelled": self.cancelled,
             "in": self.input_tokens,
@@ -180,6 +182,7 @@ pub fn summarize_day(path: &Path, day: &str) -> UsageSummary {
         out.uia += u64::from(info["uia"] == true);
         out.delta += u64::from(info["delta"] == true);
         out.grounding += u64::from(info["grounding"] == true);
+        out.fast_routed += u64::from(info["fast_routed"] == true);
         out.partial += u64::from(info["estimated"] == true);
         let u = &info["usage"];
         out.input_tokens += u["in"].as_u64().or_else(|| u["input_tokens"].as_u64()).unwrap_or(0);
@@ -446,17 +449,17 @@ mod tests {
             json!({"at": "2026-12-29T23:59:00.000", "kind": "model", "usd": 0.5, "info": {"usage": {"in": 9000, "cached": 0, "out": 100}}}).to_string(),
             json!({"at": "2026-12-30T00:10:00.000", "kind": "model", "usd": 0.0, "info": {"cancelled": true, "estimated": true}}).to_string(),
             json!({"at": "2026-12-30T00:11:00.000", "kind": "transcribe", "usd": 0.0, "info": {"seconds": 3.0}}).to_string(),
-            json!({"at": "2026-12-30T00:12:00.000", "kind": "model", "usd": 0.0, "info": {"uia":true, "usage": {"in": 6000, "cached": 4800, "out": 60}, "worth": 0.0032}}).to_string(),
+            json!({"at": "2026-12-30T00:12:00.000", "kind": "model", "usd": 0.0, "info": {"uia":true, "fast_routed":true, "usage": {"in": 6000, "cached": 4800, "out": 60}, "worth": 0.0032}}).to_string(),
             json!({"at": "2026-12-30T00:13:00.000", "kind": "model", "usd": 0.0008, "info": {"delta":true, "usage": {"in": 4000, "cached": 3200, "out": 40}}}).to_string(),
         ]
         .join("\n");
         std::fs::write(&p, text).unwrap();
         let s = summarize_day(&p, "2026-12-30");
-        assert_eq!((s.uia, s.delta), (1, 1));
+        assert_eq!((s.uia, s.delta, s.fast_routed), (1, 1, 1));
         assert_eq!((s.calls, s.cancelled, s.input_tokens, s.cached_tokens, s.output_tokens, s.cache_hit_pct()), (2, 1, 10_000, 8_000, 100, 80));
         assert!((s.usd - 0.0008).abs() < 1e-9 && (s.worth - 0.0040).abs() < 1e-9);
         let j = s.to_json();
-        assert_eq!((&j["calls"], &j["cancelled"], &j["cache_pct"]), (&json!(2), &json!(1), &json!(80)));
+        assert_eq!((&j["calls"], &j["cancelled"], &j["cache_pct"], &j["fast_routed"]), (&json!(2), &json!(1), &json!(80), &json!(1)));
         std::fs::remove_file(&p).unwrap();
     }
 }

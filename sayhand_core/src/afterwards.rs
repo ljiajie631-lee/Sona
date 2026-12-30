@@ -119,6 +119,9 @@ impl Over {
 
 /// Who writes it: a small model where it is known that there is one, and otherwise the one that was at work.
 pub fn writer<'a>(p: &'a Provider, auth: &Auth) -> &'a str {
+    if let Some(fast) = p.fast_model.as_deref() {
+        return fast;
+    }
     let official = p.api == Api::OpenAi && auth.plan().is_none() && p.url.trim_end_matches('/') == OPENAI_URL;
     if official { SMALL } else { &p.model }
 }

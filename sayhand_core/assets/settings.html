@@ -304,8 +304,9 @@ const WORDS = {
   zh: {
     efficiency: "省流与用量", local_commands: "本地快捷指令", "about-local_commands": "省流模式下，输入或按键说出完整短指令，如“打开记事本”“音量调到30%”。命中时不请求操作模型。持续聆听及自定义偏好另行处理。",
     uia: "控件识别", "about-uia": "省流模式下，简单操作优先发送前台控件名与坐标。遇到图片、标注或不确定的控件时发送截图。",
+    fast_route: "快慢双模型", "about-fast_route": "省流模式下，简单操作自动路由到轻量的 gpt-6-luna；遇到复杂界面、放大核对或重试时自动切回主模型。仅 OpenAI / ChatGPT 订阅生效。",
     locator: "独立定位模型", locHelp: "主模型规划点击位置，定位模型只接收目标描述和局部截图。选择支持图片输入的 Chat Completions 服务。留空或关闭即可沿用主模型。",
-    locNew: "新增定位服务", locOff: "沿用主模型", locAddress: "接口地址", locKey: "本机可留空", locService: "定位服务", locEnabled: "仅在省流模式开启时启用以下两项。", locNote: "保存后，局部截图会发送至所选地址。远程调用可能另外收费。",
+    locNew: "新增定位服务", locOff: "沿用主模型", locAddress: "接口地址", locKey: "本机可留空", locService: "定位服务", locEnabled: "仅在省流模式开启时生效。", locNote: "保存后，局部截图会发送至所选地址。远程调用可能另外收费。",
     tokens: "今日用量", inputCount: "输入", outputCount: "输出", cachedCount: "缓存命中", localCount: "本地操作", uiaCount: "控件无图请求", groundCount: "独立定位", refreshUsage: "刷新", savedLoc: "已保存定位设置", details: "详情", costHint: "按模型返回值汇总。订阅显示等值估算，缺失用量的请求不计入 Token。",
     plan: "ChatGPT 订阅", next: "继续", skip: "跳过", start: "开始", back: "返回", cancel: "取消",
     connect: "连接", connecting: "正在连接…", connected: "已连接", getKey: "获取 API Key", paste: "粘贴", privacy: "隐私", browser: "在浏览器中继续", best: "推荐", usage: "管理用量", swap: "更换", cut: "断开连接", out: "退出登录",
@@ -320,8 +321,9 @@ const WORDS = {
   en: {
     efficiency: "Eco & usage", local_commands: "Local commands", "about-local_commands": "In Eco, complete typed or push-to-talk commands like “Open Notepad” bypass the planner. Custom preferences and continuous listening use normal handling.",
     uia: "UI controls", "about-uia": "In Eco, send control names and coordinates for simple actions. Use screenshots for visual tasks, annotations and uncertain targets.",
+    fast_route: "Fast/slow routing", "about-fast_route": "In Eco, route simple turns to lightweight gpt-6-luna and automatically escalate complex, visual, or retried turns to the primary model. OpenAI / ChatGPT plan only.",
     locator: "Click locator", locHelp: "The planner chooses a target. A vision model receives just the target description and a cropped image via Chat Completions.",
-    locNew: "Add locator service", locOff: "Use planner", locAddress: "Base URL", locKey: "Optional locally", locService: "Service", locEnabled: "The two options below require Eco mode.", locNote: "Crops go to the selected service. Remote calls may cost extra.",
+    locNew: "Add locator service", locOff: "Use planner", locAddress: "Base URL", locKey: "Optional locally", locService: "Service", locEnabled: "Requires Eco mode to be enabled.", locNote: "Crops go to the selected service. Remote calls may cost extra.",
     tokens: "Today", inputCount: "Input", outputCount: "Output", cachedCount: "Cached", localCount: "Local actions", uiaCount: "UI-only calls", groundCount: "Locator calls", refreshUsage: "Refresh", savedLoc: "Locator saved", details: "Details", costHint: "Reported tokens only. Plan prices are estimates. Missing usage is excluded from token totals.",
     plan: "ChatGPT plan", next: "Continue", skip: "Skip", start: "Start", back: "Back", cancel: "Cancel",
     connect: "Connect", connecting: "Connecting…", connected: "Connected", getKey: "Get an API key", paste: "Paste", privacy: "Privacy", browser: "Continue in your browser", best: "Recommended", usage: "Manage usage", swap: "Change", cut: "Disconnect", out: "Sign out",
@@ -357,9 +359,33 @@ const host = window.chrome && window.chrome.webview;
 const tell = (what, more) => host && host.postMessage({ do: what, ...more });
 
 let state = null;
-let view = { page: "", from: "first", who: "deepseek", side: "work", tab: "gpt", id: "", up: "model", edit: false, form: {}, test: null, names: null, pick: false, setup: false, busy: false, wrong: "", sure: "", said: "", grab: false, grabbed: "", was: null, text: "", at: 0 };
+let view = { page: "", from: "first", who: "deepseek", side: "work", tab: "gpt", id: "", up: "model", edit: false, form: {}, test: null, names: null, pick: false, locPick: false, gptPick: false, setup: false, busy: false, wrong: "", sure: "", said: "", grab: false, grabbed: "", was: null, text: "", at: 0 };
 let heard = 0, fresh = "", hearing = false;
 const last = { work: "", hear: "" }; // the user's own service each side used while this window was open
+const GPT_FALLBACK = [
+  ["gpt-6.3-astra", "GPT-6.3-Astra"],
+  ["gpt-6.2-sol", "GPT-6.2-Sol"],
+  ["gpt-6.1-terra", "GPT-6.1 Terra"],
+  ["gpt-6-luna", "GPT-6-Luna"],
+];
+let planModels = { loaded: false, loading: false, all: [] };
+function fetchPlanModels() {
+  if (!state?.acc?.plan || planModels.loading) return;
+  planModels.loading = true;
+  tell("plan-models");
+}
+function gptItems() {
+  const src = planModels.all.length ? planModels.all : GPT_FALLBACK;
+  const cur = state?.gpt_model || "";
+  const list = src.map(([id, label]) => ({ id, name: label || id, sub: label && label !== id ? id : "" }));
+  if (cur && !list.some((x) => x.id === cur)) list.unshift({ id: cur, name: cur, sub: "" });
+  return list;
+}
+function gptModelLabel(id) {
+  if (!id) return w("unset");
+  const found = (planModels.all.length ? planModels.all : GPT_FALLBACK).find(([x]) => x === id);
+  return found?.[1] || id;
+}
 
 const w = (k) => WORDS[state.lang][k] ?? k;
 const name = (who) => NAMES[who] ?? w(who);
@@ -371,7 +397,7 @@ const again = (side) => { const all = state.services.filter((x) => x[side]); ret
 const owner = (side, tab) => (tab !== "gpt" ? (acc(side, tab) ? tab : "") : ["plan", "api"].includes(state.work) ? state.work : state.acc.plan ? "plan" : state.acc.api ? "api" : "");
 const tabOf = (side) => (side === "work" && ["plan", "api"].includes(state.work) ? "gpt" : state[side] || TABS[side].find((t) => owner(side, t)) || TABS[side][side === "hear" ? 1 : 0]);
 const big = (side) => { const u = state[side]; const a = u === "custom" ? acc(side, u) : null; return !u ? w("unset") : u === "custom" ? (a && (a.full?.[side] || (a[side] || "").split("/").pop())) || w("unset") : side === "work" && u !== "deepseek" ? "GPT" : NAMES[u]; };
-const small = (side) => { const u = state[side]; const a = u === "custom" ? acc(side, u) : null; return !u ? (side === "hear" && state.work === "plan" ? w("noHear") : "") : u === "plan" ? w("plan") : u === "custom" ? (a?.name || "") : "API Key"; };
+const small = (side) => { const u = state[side]; const a = u === "custom" ? acc(side, u) : null; return !u ? (side === "hear" && state.work === "plan" ? w("noHear") : "") : u === "plan" ? (state.gpt_model ? w("plan") + " · " + state.gpt_model : w("plan")) : u === "custom" ? (a?.name || "") : (side === "work" && u === "api" && state.gpt_model ? "API Key · " + state.gpt_model : "API Key"); };
 
 
 function el(tag, props, ...inside) {
@@ -723,14 +749,14 @@ const PAGES = {
         el("div",{class:"rows close"},state.rows.filter(r => r.id === "eco").map(explained)),
         el("p",{class:"subtle"},w("locEnabled")),
         el("div",{class:"rows close"},
-          state.rows.filter(r => ["local_commands","uia"].includes(r.id)).map(explained),
+          state.rows.filter(r => ["local_commands","uia","fast_route"].includes(r.id)).map(explained),
           el("button",{class:"row",id:"locator",onclick:jump},el("span",{},w("locator")),el("span",{class:"note"},chosen ? g.model || chosen.work : w("locOff")),icon("more"))),
         el("div",{class:"eco-head"},w("tokens"),text(w("refreshUsage"),()=>tell("refresh"),{id:"refresh-usage"})),
         el("div",{class:"eco-metrics"},cell("inputCount",num("in")),cell("outputCount",num("out")),cell("cachedCount",num("cached")),
           cell("localCount",num("local")),cell("uiaCount",num("uia")),cell("groundCount",num("grounding"))),
         el("p",{class:"subtle"},state.lang === "zh" ?
-          '模型调用 ' + num("calls") + ' 次 · 取消 ' + num("cancelled") + ' 次 · 缓存 ' + (u.cache_pct||0) + '% · 局部图 ' + num("delta") + ' 次'
-          : num("calls") + ' calls · ' + num("cancelled") + ' cancelled · ' + (u.cache_pct||0) + '% cached · ' + num("delta") + ' crops'),
+          '模型调用 ' + num("calls") + ' 次 · 快模型 ' + num("fast_routed") + ' 次 · 缓存 ' + (u.cache_pct||0) + '% · 局部图 ' + num("delta") + ' 次' + (u.cancelled ? ' · 取消 ' + num("cancelled") + ' 次' : '')
+          : num("calls") + ' calls · ' + num("fast_routed") + ' fast · ' + (u.cache_pct||0) + '% cached · ' + num("delta") + ' crops' + (u.cancelled ? ' · ' + num("cancelled") + ' cancelled' : '')),
         el("p",{class:"subtle"},(state.lang === "zh" ? "费用估算 " : "Est. cost ") + "$" + Number(u.worth || 0).toFixed(4) + " · " + w("costHint")),
         el("div",{role:"status",class:"subtle"},view.said))
     ];
@@ -982,16 +1008,31 @@ const PAGES = {
   model: () => {
     const { side, tab } = view, who = owner(side, tab), typing = tab !== "gpt" && tab !== "custom" && (!who || view.edit);
     const change = () => move({ edit: true, key: "" });
+    const hasGpt = !!(state.acc.plan || state.acc.api);
+    const pickGpt = (id) => {
+      state.gpt_model = id;
+      view.gptPick = false;
+      choose("gpt-model", id, "", "gpt-model");
+    };
+    const gptItemsList = tab === "gpt" && hasGpt ? gptItems() : [];
     return [
       el("h1", {}, w(side)),
       seg({ id: "tab", name: side, value: tab, options: TABS[side].map((x) => [x, x]), press: (tab) => {
         const who = owner(side, tab);
-        move({ tab, edit: false, key: "", wrong: "", test: null });
+        move({ tab, edit: false, key: "", wrong: "", test: null, gptPick: false });
         if (who && who !== state[side]) who === "custom" ? pick(side, acc(side, who)) : choose(side, who, "", who);
       } }, "wide"),
       tab === "gpt" && el("div", { class: "rows", style: "margin-top:14px;border-top-color:transparent" },
         account("work", "api", "API Key", state.acc.api && "···· " + state.acc.api.tail, () => link("work", "api", "model"), () => link("work", "api", "model")),
         account("work", "plan", w("plan"), state.acc.plan?.mail, () => login(false, "model"), () => login(true, "model")),
+        hasGpt && el("button", { class: "row" + chosen("gpt-model"), id: "gpt-model", "aria-expanded": String(!!view.gptPick), onclick: () => {
+          const open = !view.gptPick;
+          if (open && state.acc.plan && !planModels.loaded && !planModels.loading) fetchPlanModels();
+          move({ gptPick: open });
+        } },
+          el("span", {}, w("modelName")),
+          el("span", { class: "note" }, gptModelLabel(state.gpt_model)),
+          el("span", { class: "turn" + (view.gptPick ? " up" : ""), html: ICON.down, style: "display:grid" })),
         speed(tab)),
       tab === "custom" && (state.services.length ? services() : service()),
       tab === "custom" && state.services.length > 0 && side === "work" && el("div", { class: "rows", style: "margin-top:-1px;position:relative" }, speed(tab), precise(tab)),
@@ -999,6 +1040,15 @@ const PAGES = {
       ["api", "deepseek"].includes(tab) && !typing && el("div", { class: "rows", style: "margin-top:14px;border-top-color:transparent" },
         account(side, tab, "API Key", "···· " + acc(side, tab).tail + (side === "hear" && state.work === tab ? "  ·  " + w("shared") : ""), change, change), side === "work" && [speed(tab), precise(tab)]),
       who && who !== "custom" && !typing && el("div", { class: "low" }, who === "plan" ? text(w("usage"), () => tell("open", { what: "usage" })) : el("span"), text(w(who === "plan" ? "out" : "cut"), () => tell("cut", { who, side }), { id: "cut" })),
+      tab === "gpt" && hasGpt && view.gptPick && [
+        el("div", { class: "veil", onclick: () => move({ gptPick: false }) }),
+        el("div", { class: "pop loc-pop", id: "gpt-pop", role: "listbox", "aria-label": w("modelName") },
+          planModels.loading && !planModels.all.length && el("div", { class: "subtle", style: "margin:4px 12px 6px" }, w("listing")),
+          gptItemsList.map((x) =>
+            el("button", { role: "option", id: "gm-" + x.id, "aria-selected": String(x.id === state.gpt_model), onclick: () => pickGpt(x.id) },
+              el("span", { class: "loc-opt" }, el("span", {}, x.name), x.sub && el("small", {}, x.sub)),
+              x.id === state.gpt_model && icon("on")))),
+      ],
     ];
   },
 
@@ -1070,9 +1120,10 @@ function move(to) {
   if (!to.linked && ((from === "login" && view.busy && other) || (view.test === "run" && (other || to.test === null)))) tell("cancel");
   if (other) view = { ...view, busy: false, wrong: "", sure: "", said: "", key: "", edit: false, form: {}, test: null, names: null, linked: false };
   view.grab = false;
-  if (other) { view.pick = false; view.locPick = false; }
+  if (other) { view.pick = false; view.locPick = false; view.gptPick = false; }
   if (other) document.getElementById("page").classList.toggle("back", BACK[from]?.() === to.page);
   view = { ...view, ...to };
+  if (view.page === "model" && view.tab === "gpt" && state?.acc?.plan && !planModels.loaded && !planModels.loading) fetchPlanModels();
   const hears = view.page === "mic" || view.pick;
   if (hears !== hearing) {
     tell("hear", { on: (hearing = hears) });
@@ -1114,7 +1165,7 @@ function draw(other) {
   if (!other && Date.now() - held < 800) return after(800);
   clearTimeout(late);
   late = 0;
-  const page = document.getElementById("page"), ball = document.getElementById("ball"), focus = document.activeElement?.id, before = Object.fromEntries([...document.querySelectorAll(".thumb")].map((t) => [t.id, t.style.transform])), at = document.querySelector(".many,#pop,#loc-pop,.lines,#long")?.scrollTop, was = !!(document.getElementById("pop") || document.getElementById("loc-pop"));
+  const page = document.getElementById("page"), ball = document.getElementById("ball"), focus = document.activeElement?.id, before = Object.fromEntries([...document.querySelectorAll(".thumb")].map((t) => [t.id, t.style.transform])), at = document.querySelector(".many,#pop,#loc-pop,#gpt-pop,.lines,#long")?.scrollTop, was = !!(document.getElementById("pop") || document.getElementById("loc-pop") || document.getElementById("gpt-pop"));
   document.documentElement.lang = state.lang === "zh" ? "zh-CN" : "en";
   page.classList.toggle("is-home", view.page === "home");
   const back = BACK[view.page]?.(), skip = view.setup && SKIP[view.page];
@@ -1139,13 +1190,18 @@ function draw(other) {
     return;
   }
   page.classList.remove("in");
-  const list = document.querySelector(".many,#pop,#loc-pop,.lines,#long");
+  const list = document.querySelector(".many,#pop,#loc-pop,#gpt-pop,.lines,#long");
   if (list && at) list.scrollTop = at;
   if (list?.id === "pop") {
     list.style.top = document.getElementById("mic").getBoundingClientRect().bottom - 2 + "px";
     if (was) list.style.animation = "none";
   } else if (list?.id === "loc-pop") {
     list.style.top = document.getElementById("loc-service").getBoundingClientRect().bottom + 6 + "px";
+    if (was) list.style.animation = "none";
+  } else if (list?.id === "gpt-pop") {
+    const top = document.getElementById("gpt-model").getBoundingClientRect().bottom + 4;
+    list.style.top = top + "px";
+    list.style.maxHeight = Math.max(150, Math.min(268, innerHeight - top - 16)) + "px";
     if (was) list.style.animation = "none";
   }
   if (focus) document.getElementById(focus)?.focus({ preventScroll: true });
@@ -1199,7 +1255,9 @@ function wide(l) {
 
 
 function learn(s) {
+  const planChanged = state?.acc?.plan?.mail !== s?.acc?.plan?.mail;
   state = s;
+  if (planChanged) planModels = { loaded: false, loading: false, all: [] };
   for (const side of ["work", "hear"]) last[side] = s.service[side] || last[side];
 }
 const SAYS = {
@@ -1242,6 +1300,10 @@ const SAYS = {
     view.names.all = m.names;
     if (document.getElementById("c-model")) offer();
   },
+  "plan-models"(m) {
+    planModels = { loaded: true, loading: false, all: Array.isArray(m.models) ? m.models : [] };
+    if (view.page === "model" && view.tab === "gpt") draw();
+  },
   full(m) {
     for (const x of m.services) Object.assign(state.services.find((y) => y.id === x.id) || {}, { full: x.full });
     if (["home", "model", "custom"].includes(view.page) && document.activeElement?.tagName !== "INPUT") draw();
@@ -1271,6 +1333,7 @@ addEventListener("keydown", (e) => {
   if (view.grab) return e.preventDefault(); // the program looks at it
   if (e.key === "Escape" && view.pick) return move({ pick: false });
   if (e.key === "Escape" && view.locPick) return move({ locPick: false });
+  if (e.key === "Escape" && view.gptPick) return move({ gptPick: false });
   const back = e.key === "Escape" && BACK[view.page]?.();
   if (back) move({ page: back });
   else if (e.key === "Escape" && !view.setup) tell("close");

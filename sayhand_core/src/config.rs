@@ -66,6 +66,8 @@ pub const STANDARD: &str = "default";
 pub const ECO_OPENAI_HEIGHT: u32 = 480;
 pub const ECO_OTHER_HEIGHT: u32 = 640;
 pub const ECO_HEDGE_MS: u64 = 6000;
+/// Lightweight OpenAI model used by Eco fast/slow routing when available on the account.
+pub const FAST_OPENAI_MODEL: &str = "gpt-6-luna";
 
 /// What the user reads: the interface, and what is written to them.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -122,7 +124,7 @@ section!(Hotkeys { toggle: String = "ctrl+alt+shift+f9".into(), confirm: String 
 section!(Audio { microphone: String = String::new() });
 section!(Mouse { size: u32 = 20, rest_s: f64 = 4.0, speed: Speed = Speed::Fast, fast_ms: Way = [180.0, 260.0, 520.0], in_a_row_ms: Way = [110.0, 170.0, 320.0], slow_ms: Way = [380.0, 800.0, 1300.0], still_ms: u64 = 50, patience_ms: u64 = 2000, stroke_ms: u64 = 60 });
 section!(Keyboard { letter_ms: u64 = 15 });
-section!(Model { provider: String = OPENAI.into(), session: bool = true, quick: bool = true, film: bool = true, max_parallel: usize = 3, hedge_ms: u64 = 2500, eco: bool = false, uia: bool = true,
+section!(Model { provider: String = OPENAI.into(), session: bool = true, quick: bool = true, film: bool = true, max_parallel: usize = 3, hedge_ms: u64 = 2500, eco: bool = false, uia: bool = true, fast_route: bool = true,
     local_commands: bool = true, grounding_service: String = String::new(), grounding_model: String = String::new(),
     grounding_price: Price = Price::default() });
 
@@ -294,6 +296,8 @@ pub struct Provider {
     pub fast: Arc<Fast>,
     /// Eco token-saving mode is active for this provider.
     pub eco: bool,
+    /// Optional lightweight fast model (e.g. `gpt-6-luna`) enabled at runtime when supported by the account.
+    pub fast_model: Option<String>,
     pub grounding: Option<Arc<crate::grounding::Grounder>>,
 }
 
@@ -309,16 +313,16 @@ impl Provider {
         match api {
             Api::OpenAi => Self {
                 name: s(OPENAI), api, auth: AuthMode::ApiKey, model: s("gpt-6.1-terra"), effort: s("none"), think: s("medium"), tier: s("fast"), pace: Pace::Normal, small_height: 600, halves: false, show_press: false, second_look: false, second_look_times: 1, precise: false, red_cross: false, ahead: false, twice: false, plain_after_ms: 0, keep_tokens: 32_000,
-                url: s(OPENAI_URL), key_env: s("OPENAI_API_KEY"), live: String::new(), transcribe: s(OPENAI), price: Price::default(), loose: Arc::default(), fast: Arc::default(), eco: false, grounding: None,
+                url: s(OPENAI_URL), key_env: s("OPENAI_API_KEY"), live: String::new(), transcribe: s(OPENAI), price: Price::default(), loose: Arc::default(), fast: Arc::default(), eco: false, fast_model: None, grounding: None,
             },
             Api::DeepSeek => Self {
                 name: s(DEEPSEEK), api, auth: AuthMode::ApiKey, model: s("deepseek-flash"), effort: s("none"), think: s("high"), tier: String::new(), pace: Pace::Fast, small_height: 0, halves: false, show_press: true, second_look: true, second_look_times: 1, precise: false, red_cross: true, ahead: true, twice: true, plain_after_ms: 4000, keep_tokens: 48_000,
-                url: s(DEEPSEEK_URL), key_env: s("DEEPSEEK_API_KEY"), live: String::new(), transcribe: s(DEEPSEEK), price: Price::default(), loose: Arc::default(), fast: Arc::default(), eco: false, grounding: None,
+                url: s(DEEPSEEK_URL), key_env: s("DEEPSEEK_API_KEY"), live: String::new(), transcribe: s(DEEPSEEK), price: Price::default(), loose: Arc::default(), fast: Arc::default(), eco: false, fast_model: None, grounding: None,
             },
             // where it is and what it is called has to be entered
             Api::Custom => Self {
                 name: s(CUSTOM), api, auth: AuthMode::ApiKey, model: String::new(), effort: s("none"), think: s("medium"), tier: String::new(), pace: Pace::Normal, small_height: 0, halves: false, show_press: false, second_look: true, second_look_times: 1, precise: false, red_cross: true, ahead: false, twice: false, plain_after_ms: 0, keep_tokens: 24_000,
-                url: String::new(), key_env: s("SAYHAND_CUSTOM_KEY"), live: String::new(), transcribe: s(OPENAI), price: Price::default(), loose: Arc::default(), fast: Arc::default(), eco: false, grounding: None,
+                url: String::new(), key_env: s("SAYHAND_CUSTOM_KEY"), live: String::new(), transcribe: s(OPENAI), price: Price::default(), loose: Arc::default(), fast: Arc::default(), eco: false, fast_model: None, grounding: None,
             },
         }
     }
@@ -698,7 +702,7 @@ impl Config {
             price: l.price.unwrap_or(base.price),
             loose: base.loose,
             fast: base.fast,
-            eco: false, grounding: None,
+            eco: false, fast_model: None, grounding: None,
         })
     }
 

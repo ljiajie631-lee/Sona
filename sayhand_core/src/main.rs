@@ -214,24 +214,35 @@ fn describe(b: &config::Provider) -> String {
 }
 
 /// What the requests to the model are authorised with. On the plan: only with a model the account really has.
-async fn authorize(cfg: &config::Config) -> Result<Auth> {
-    let b = &cfg.provider;
-    if b.auth == config::AuthMode::ApiKey {
-        let key = cfg.key(&b.key_env);
-        return Ok(Auth::Key(if b.api == config::Api::Custom { key.unwrap_or_else(|_| key::Key::none()) } else { key? }));
+async fn authorize(cfg: &mut config::Config) -> Result<Auth> {
+    let want_fast = cfg.provider.api == config::Api::OpenAi
+        && cfg.model.eco
+        && cfg.model.fast_route
+        && !cfg.provider.model.to_lowercase().contains("luna");
+    if cfg.provider.auth == config::AuthMode::ApiKey {
+        let key = cfg.key(&cfg.provider.key_env);
+        if want_fast && cfg.provider.url.trim_end_matches('/') == config::OPENAI_URL {
+            cfg.provider.fast_model = Some(config::FAST_OPENAI_MODEL.into());
+        }
+        return Ok(Auth::Key(if cfg.provider.api == config::Api::Custom { key.unwrap_or_else(|_| key::Key::none()) } else { key? }));
     }
     let p = chatgpt::Plan::open()?;
     println!("使用 ChatGPT 订阅，用量：{}", chatgpt::USAGE);
-    if fast::doubted(&b.url, &b.model) {
+    if fast::doubted(&cfg.provider.url, &cfg.provider.model) {
         // the account may have more by now. Nobody waits long for it, but it is never broken off: the old sign-in is used up by it
         let p = p.clone();
         let _ = tokio::time::timeout(Duration::from_secs(5), tokio::spawn(async move { p.renew_early().await })).await;
     }
     match p.models().await {
-        Ok(all) if !all.iter().any(|(id, _)| *id == b.model) => {
-            bail!("订阅中没有模型 {}，可用：{}", b.model, all.into_iter().map(|m| m.0).collect::<Vec<_>>().join("、"));
+        Ok(all) if !all.iter().any(|(id, _)| *id == cfg.provider.model) => {
+            bail!("订阅中没有模型 {}，可用：{}", cfg.provider.model, all.into_iter().map(|m| m.0).collect::<Vec<_>>().join("、"));
         }
-        Ok(_) => p.fast.listed(p.lists_fast(&b.model)),
+        Ok(all) => {
+            p.fast.listed(p.lists_fast(&cfg.provider.model));
+            if want_fast && all.iter().any(|(id, _)| id == config::FAST_OPENAI_MODEL) {
+                cfg.provider.fast_model = Some(config::FAST_OPENAI_MODEL.into());
+            }
+        }
         Err(e) if p.stopped().is_some() => return Err(e),
         // the list is only asked for to say early what is wrong
         Err(e) => println!("{e:#}"),
@@ -331,7 +342,18 @@ fn check(cfg: &config::Config) -> Result<()> {
     if !cfg.provider.tier.is_empty() {
         println!("速度：{}", if cfg.provider.tier == config::STANDARD { "普通" } else { "快速" });
     }
-    println!("省流：{}，UIA 控件树：{}", if cfg.model.eco { "开" } else { "关" }, if cfg.model.uia { "开" } else { "关" });
+    let route = if cfg.provider.api != config::Api::OpenAi {
+        "仅 GPT 适用".to_string()
+    } else if !cfg.model.fast_route {
+        "关".to_string()
+    } else if !cfg.model.eco {
+        "待省流开启".to_string()
+    } else if cfg.provider.model.to_lowercase().contains("luna") {
+        "当前主模型已是轻模型".to_string()
+    } else {
+        format!("开（{} → {}）", config::FAST_OPENAI_MODEL, cfg.provider.model)
+    };
+    println!("省流：{}，UIA 控件树：{}，快慢路由：{route}", if cfg.model.eco { "开" } else { "关" }, if cfg.model.uia { "开" } else { "关" });
     match (cfg.duplex(), cfg.transcriber()) {
         (Some(l), _) => println!("语音：{}（{}），{}，{}", l.model, if l.watch { "音频和屏幕" } else { "仅音频" }, l.url, key(&l.key_env)),
         (None, Ok(Some(t))) => {
@@ -447,7 +469,10 @@ async fn run(mut cfg: config::Config, prompts: prompts::Prompts, mut args: Args,
 
     let dir = PathBuf::from(&cfg.log.dir);
     let log = log::Log::start(&cfg.log)?;
-    let auth = authorize(&cfg).await?;
+    let auth = authorize(&mut cfg).await?;
+    if let Some(fast) = &cfg.provider.fast_model {
+        println!("快慢双模型路由：{fast} → {}", cfg.provider.model);
+    }
     let testing = wav.is_some() || sim_file.is_some();
     let ledger = ledger::Ledger::open(&dir.join("costs.jsonl"), if testing { cfg.budget.for_tests() } else { cfg.budget.clone() }, cfg.provider.price.clone())?.on_plan(auth.plan().is_some());
     let http = vision::client()?;
@@ -694,7 +719,7 @@ async fn command(mut args: Args) -> Result<()> {
         return Ok(());
     }
     let (provider, auth) = (args.value("--provider")?, args.value("--auth")?.map(|a| auth_mode(&a)).transpose()?);
-    let cfg = config::Config::load(&settings, provider.as_deref(), auth)?.beside(&home.0);
+    let mut cfg = config::Config::load(&settings, provider.as_deref(), auth)?.beside(&home.0);
     proxy::set(cfg.proxy.clone());
     if own.is_none() {
         for f in home.prepare_for(&cfg.provider.name, cfg.provider.api)? {
@@ -735,7 +760,7 @@ async fn command(mut args: Args) -> Result<()> {
             let meta = args.rest.first().context("缺少 targets.json")?.clone();
             let dir = args.rest.get(1).context("缺少图片目录")?.clone();
             {
-                let auth = authorize(&cfg).await?;
+                let auth = authorize(&mut cfg).await?;
                 let service = own_service(&cfg, &auth, &vision::client()?).await?;
                 bench::run(cfg, auth, service, prompts, Path::new(&meta), Path::new(&dir), limit).await
             }

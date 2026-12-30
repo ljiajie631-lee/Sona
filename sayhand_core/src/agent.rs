@@ -662,6 +662,8 @@ struct Known {
     full_screen: bool,
     /// The picture was as sharp as it can be.
     sharp: bool,
+    /// Routed to the lightweight fast model (e.g. `gpt-6-luna`) on this turn.
+    fast_model: bool,
     /// The newest of the earlier screens.
     page: i32,
     /// Earlier screens went along.
@@ -1987,7 +1989,7 @@ impl Agent {
         (self.task.addressed, self.stopped) = (addressed, false);
         let (id, spent) = (self.next_id(), self.ledger.model());
         self.task.begun.get_or_insert((now, spent));
-        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: false, sharp: true, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: now };
+        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: false, sharp: true, fast_model: false, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: now };
         let basis = Basis { frame, foreground: self.foreground(), marks: self.ink.watch.rev(), insist: false };
         self.flights.insert(id, Flight::new(LIVE_APP, basis, known, true, None));
         let size = (1920, 1080);
@@ -2217,20 +2219,42 @@ impl Agent {
         } else { crate::uia::Snapshot::default() };
         let skip_image = uia.hwnd as u64 == foreground && foreground == self.foreground()
             && crate::uia::should_skip_image(self.cfg.model.eco, can_look_closer, recent_words, &uia, allow_fast);
+        let wants_vision = crate::uia::wants_vision(recent_words);
+        let (use_fast, switch_chain) = route_fast_model(
+            self.cfg.model.eco,
+            self.cfg.model.fast_route,
+            self.cfg.provider.fast_model.is_some(),
+            self.head.as_ref().map(|h| h.known.fast_model),
+            self.head.as_ref().is_some_and(|h| h.known.task == self.task.id),
+            self.task.steps.len(),
+            think,
+            self.sharp,
+            looks,
+            has_marks,
+            !back.is_empty() || film.is_some(),
+            last_unmoved,
+            self.task.trouble,
+            skip_image,
+            recent_words,
+        );
+        if switch_chain {
+            self.begin_anew(if use_fast { "route to fast model" } else { "escalate to main model" });
+        }
+        let routed_model = use_fast.then(|| self.cfg.provider.fast_model.clone()).flatten();
         let mut views = if looks || skip_image { vec![] } else { self.views(&frame, size) };
         // A one-turn patch can rely on the immediately preceding whole image only.
         // Do not chain patches, reuse a different monitor, or cross a conversation reset.
         let delta = if self.cfg.model.eco && small && conn.is_some() && why == "next step"
             && !has_marks && !last_unmoved && !self.task.open && !self.cfg.provider.precise
             && views.is_empty() && back.is_empty() && film.is_none() && cross.is_none()
-            && !crate::uia::wants_vision(recent_words)
+            && !wants_vision
             && self.head.as_ref().is_some_and(|h| h.known.full_screen && h.known.task == self.task.id
                 && !h.known.sharp && !h.void && h.known.frame.display == frame.display
                 && h.known.heard == self.task.heard.len() && h.known.steps < self.task.steps.len())
             && let Some(crop) = self.delta_crop(&frame, size)
         { views.push(crop); true } else { false };
         let images = (!skip_image && !delta) as usize + back.len() + views.len() + film.as_ref().is_some_and(|f| !f.px.is_empty()) as usize;
-        let Some(hold) = self.ledger.hold(&self.cfg.provider.model, &self.cfg.provider.tier, images) else {
+        let Some(hold) = self.ledger.hold(routed_model.as_deref().unwrap_or(&self.cfg.provider.model), &self.cfg.provider.tier, images) else {
             self.close_session("达到费用上限");
             return self.trouble(Trouble::Budget);
         };
@@ -2264,8 +2288,9 @@ impl Agent {
         let told = self.head.as_ref().is_some_and(|h| h.known.clearing);
         let clearing = !told && !looks && self.head.as_ref().is_some_and(|h| h.tokens > full);
         let awaits = why == "next step" && self.task.steps.last().is_some_and(|s| s.text == Action::Wait { on: WaitFor::Screen }.describe());
-        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: !skip_image && !delta, sharp: !skip_image && (!small || self.cfg.provider.small_height == FULL), page: self.pages.newest(), back: !back.is_empty(), think, open: self.task.open, whole: self.task.whole, awaits, clearing: told || clearing, preferences: self.preferences(), asked: self.looked };
-        self.log.ev("ask", json!({"id": id, "why": why, "heard": self.task.heard.chars().count(), "images": images, "height": size.1, "parts": views.iter().map(|v| v.area).collect::<Vec<_>>(), "film": film.as_ref().map(|f| json!({"looks": f.looks, "size": f.size, "ms": took})), "uia": uia.controls.len(), "uia_ms": uia.ms, "uia_capped": uia.capped, "fast_uia": skip_image, "delta_only": delta, "screen": frame.display + 1, "think": think,
+        let known = Known { task: self.task.id, heard: self.task.heard.len(), steps: self.task.steps.len(), frame: frame.clone(), full_screen: !skip_image && !delta, sharp: !skip_image && (!small || self.cfg.provider.small_height == FULL), fast_model: use_fast, page: self.pages.newest(), back: !back.is_empty(), think, open: self.task.open, whole: self.task.whole, awaits, clearing: told || clearing, preferences: self.preferences(), asked: self.looked };
+        let req_model = routed_model.as_deref().unwrap_or(&self.cfg.provider.model);
+        self.log.ev("ask", json!({"id": id, "why": why, "heard": self.task.heard.chars().count(), "images": images, "height": size.1, "parts": views.iter().map(|v| v.area).collect::<Vec<_>>(), "film": film.as_ref().map(|f| json!({"looks": f.looks, "size": f.size, "ms": took})), "uia": uia.controls.len(), "uia_ms": uia.ms, "uia_capped": uia.capped, "fast_uia": skip_image, "delta_only": delta, "fast_routed": use_fast, "model": req_model, "screen": frame.display + 1, "think": think,
             "line": conn, "from": self.head.as_ref().map(|h| h.flight), "tokens": self.head.as_ref().map(|h| h.tokens)}));
         let layout = displays::layout(&self.view.displays(), frame.display);
         self.task.steps.iter_mut().chain(self.past.iter_mut().flat_map(|p| p.task.steps.iter_mut())).for_each(|s| s.put_on(&frame, size));
@@ -2301,7 +2326,7 @@ impl Agent {
             // nothing goes on from an answer, so nothing else would ever end it
             self.filmed = None;
         }
-        let ask = Ask { frame: Some(frame), cross, back, text, marks: (false, false), views, film, think, size, scale, link, open: self.task.open, plain: false, skip_image, delta, task_case: Some(task_case), sharp: self.sharp, uia_boxes };
+        let ask = Ask { frame: Some(frame), cross, back, text, marks: (false, false), views, film, think, size, scale, link, open: self.task.open, plain: false, skip_image, delta, task_case: Some(task_case), sharp: self.sharp, uia_boxes, model: routed_model };
         // what is asked while the user still talks waits for a word of its own
         let twin = self.cfg.provider.twice && !looks && !ask.open && !matches!(why, "hedge" | AFRESH | AHEAD) && self.unheard == 0;
         if let Some(hold) = twin.then(|| self.ledger.hold(&self.cfg.provider.model, &self.cfg.provider.tier, images)).flatten() {
@@ -2882,7 +2907,7 @@ impl Agent {
             self.flights.remove(&old);
         }
         let id = self.next_id();
-        let known = Known { task: self.task.id, heard: len, steps: self.task.steps.len(), frame: frame.clone(), full_screen: false, sharp: true, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: Instant::now() };
+        let known = Known { task: self.task.id, heard: len, steps: self.task.steps.len(), frame: frame.clone(), full_screen: false, sharp: true, fast_model: false, page: 0, back: false, think: false, open: self.task.open, whole: self.task.whole, awaits: false, clearing: false, preferences: self.preferences(), asked: Instant::now() };
         let basis = Basis { frame, foreground: self.foreground(), marks: seen.rev, insist: false };
         self.log.ev("ask", json!({"id": id, "why": "quick", "heard": self.task.heard.chars().count(), "images": 0}));
         let text = self.preferences_text() + &self.task.quick_prompt() + &Self::quick_marks(&seen);
@@ -4652,3 +4677,72 @@ impl Agent {
 #[cfg(test)]
 #[path = "agent_tests.rs"]
 mod tests;
+
+/// Decide whether this turn should route to the lightweight fast model (`gpt-6-luna`),
+/// and whether switching between fast and primary models requires resetting `previous_response_id`.
+#[allow(clippy::too_many_arguments)]
+fn route_fast_model(
+    eco: bool,
+    fast_route: bool,
+    has_fast: bool,
+    head_fast: Option<bool>,
+    same_task: bool,
+    steps: usize,
+    think: bool,
+    sharp: bool,
+    looks: bool,
+    has_marks: bool,
+    has_back_or_film: bool,
+    last_unmoved: bool,
+    trouble: u32,
+    skip_image: bool,
+    words: &str,
+) -> (bool, bool) {
+    let prev_fast = head_fast.unwrap_or(false);
+    if !eco || !fast_route || !has_fast {
+        return (false, prev_fast);
+    }
+    let need_main = think || sharp || looks || has_marks || has_back_or_film || last_unmoved || trouble > 0
+        || crate::uia::wants_vision(words)
+        || words.chars().count() > 28;
+    if need_main {
+        return (false, prev_fast);
+    }
+    if same_task && head_fast == Some(false) {
+        return (false, false);
+    }
+    if same_task && prev_fast {
+        return if steps < 3 { (true, false) } else { (false, true) };
+    }
+    let simple_start = skip_image || (steps == 0 && words.chars().count() <= 20);
+    if simple_start {
+        (true, head_fast == Some(false))
+    } else {
+        (false, prev_fast)
+    }
+}
+
+#[cfg(test)]
+mod fast_route_tests {
+    use super::route_fast_model;
+
+    #[test]
+    fn simple_eco_turns_route_to_fast_and_escalate_cleanly() {
+        // Fresh simple turn uses fast model without resetting an empty chain.
+        assert_eq!(route_fast_model(true, true, true, None, false, 0, false, false, false, false, false, false, 0, false, "点一下设置"), (true, false));
+        // UIA-only follow-up on same task stays on fast model to preserve KV prefix cache.
+        assert_eq!(route_fast_model(true, true, true, Some(true), true, 1, false, false, false, false, false, false, 0, true, "点一下保存"), (true, false));
+        // Escalation on unmoved click or sharp/look_closer resets the response chain before calling primary model.
+        assert_eq!(route_fast_model(true, true, true, Some(true), true, 1, false, true, false, false, false, false, 0, false, "点一下保存"), (false, true));
+        assert_eq!(route_fast_model(true, true, true, Some(true), true, 1, false, false, false, false, false, true, 0, false, "点一下保存"), (false, true));
+        // Multi-step task (>= 3 steps) escalates cleanly back to primary model.
+        assert_eq!(route_fast_model(true, true, true, Some(true), true, 3, false, false, false, false, false, false, 0, false, "继续"), (false, true));
+        // Once on primary model within the same task, stay on primary to keep KV cache.
+        assert_eq!(route_fast_model(true, true, true, Some(false), true, 1, false, false, false, false, false, false, 0, true, "确认"), (false, false));
+        // New simple task after a primary-model previous task resets chain before switching to fast model.
+        assert_eq!(route_fast_model(true, true, true, Some(false), false, 0, false, false, false, false, false, false, 0, false, "关掉窗口"), (true, true));
+        // Visual / drawing requests or disabled toggle always use primary model.
+        assert_eq!(route_fast_model(true, true, true, None, false, 0, false, false, false, false, false, false, 0, false, "圈出这个按钮"), (false, false));
+        assert_eq!(route_fast_model(true, false, true, None, false, 0, false, false, false, false, false, false, 0, true, "点一下设置"), (false, false));
+    }
+}

@@ -129,6 +129,8 @@ pub struct Ask {
     pub sharp: bool,
     /// UIA-verified interactive control boxes in `size` coordinates; clicks landing inside skip redundant `second_look` zoom calls.
     pub uia_boxes: Vec<[i32; 4]>,
+    /// Optional per-request model override (e.g. `gpt-6-luna` for Eco fast routing).
+    pub model: Option<String>,
 }
 
 impl Ask {
@@ -138,7 +140,7 @@ impl Ask {
 
     /// A question that only needs the words.
     pub fn quick(text: String, marks: (bool, bool)) -> Self {
-        Self { frame: None, cross: None, back: vec![], text, marks, views: vec![], film: None, think: false, plain: false, size: (1920, 1080), scale: 1.0, link: None, open: false, skip_image: false, delta: false, task_case: None, sharp: false, uia_boxes: vec![] }
+        Self { frame: None, cross: None, back: vec![], text, marks, views: vec![], film: None, think: false, plain: false, size: (1920, 1080), scale: 1.0, link: None, open: false, skip_image: false, delta: false, task_case: None, sharp: false, uia_boxes: vec![], model: None }
     }
 }
 
@@ -539,7 +541,8 @@ impl Vision {
         let remembers = m.api == Api::OpenAi;
         // a quick question has to be quick
         let effort = if !remembers && (a.frame.is_none() || a.plain) { "none" } else if a.think && (a.link.is_none() || !remembers) { &m.think } else { &m.effort };
-        let mut b = json!({"model": m.model, "stream": true, "reasoning": {"effort": effort}, "tool_choice": "required"});
+        let model = a.model.as_deref().unwrap_or(&m.model);
+        let mut b = json!({"model": model, "stream": true, "reasoning": {"effort": effort}, "tool_choice": "required"});
         let mut set = |k: &str, v: Value| drop(b.as_object_mut().expect("object").insert(k.into(), v));
         if remembers {
             set("store", json!(false));
@@ -914,6 +917,8 @@ impl Vision {
     async fn read(&self, mut a: Ask, hold: Hold, size: &mut (u32, u32), on: &mut impl FnMut((u32, u32), ModelEv), later: &mut Later, looked: &Looked) -> Result<ModelEv> {
         let mut row = Row::default();
         let t0 = Instant::now();
+        let fast_routed = a.model.is_some();
+        let req_model = a.model.clone().unwrap_or_else(|| self.provider.model.clone());
         let (quality, frame, cross, back, views, film, skip_image, uia_boxes) = (self.quality, a.frame.clone(), a.cross, std::mem::take(&mut a.back), std::mem::take(&mut a.views), a.film.take(), a.skip_image, std::mem::take(&mut a.uia_boxes));
         let delta = a.delta;
         let silent = self.silence(if a.think || self.ponders() { SILENT_THINKING } else { SILENT });
@@ -1000,12 +1005,12 @@ impl Vision {
                     let tier = r["service_tier"].as_str().unwrap_or(&self.provider.tier).to_string();
                     // the plan does not say which tier it used, so its worth is reckoned by the one asked for
                     let paid = if self.auth.plan().is_some() { &self.provider.tier } else { &tier };
-                    let (u, worth) = (&r["usage"], token_cost(&self.provider.model, &self.provider.price, paid, &r["usage"]));
+                    let (u, worth) = (&r["usage"], token_cost(&req_model, &self.provider.price, paid, &r["usage"]));
                     let usd = if self.auth.plan().is_some() { 0.0 } else { worth };
                     let usage = json!({"in": u["input_tokens"], "cached": u["input_tokens_details"]["cached_tokens"], "written": u["input_tokens_details"]["cache_write_tokens"],
                         "out": u["output_tokens"], "thought": u["output_tokens_details"]["reasoning_tokens"], "kb": kb, "encoded_ms": encoded, "headers_ms": headers, "server_ms": server});
                     if let Some(h) = hold.take() {
-                        let mut info = json!({"model": self.provider.model, "tier": tier, "usage": usage, "uia": skip_image, "delta": delta});
+                        let mut info = json!({"model": req_model, "tier": tier, "usage": usage, "uia": skip_image, "delta": delta, "fast_routed": fast_routed});
                         if self.auth.plan().is_some() {
                             info["worth"] = json!(worth);
                         }
@@ -1728,5 +1733,28 @@ mod tests {
         let content = body["input"][0]["content"].as_array().unwrap();
         assert!(!content.iter().any(|c| c["type"] == "input_image"), "zero images sent in UIA fast mode");
         assert!(content.iter().any(|c| c["text"].as_str().is_some_and(|t| t.contains("UIA fast mode") && t.contains("768x480"))));
+    }
+
+    #[test]
+    fn fast_model_override_updates_body_model_only() {
+        let vision = Vision {
+            http: client().unwrap(),
+            auth: Auth::Key(crate::key::Key::fake("test")),
+            provider: Provider::default(),
+            quality: 75,
+            prompts: Arc::default(),
+            case: Case { small: true, ..Case::default() },
+            line: None,
+        };
+        let fast_ask = Ask {
+            frame: Some(Arc::new(crate::frame::tests::flat(64, 36, 9))),
+            size: (768, 480),
+            model: Some("gpt-6-luna".into()),
+            ..Ask::quick("打开设置".into(), (false, false))
+        };
+        let body = vision.body(&fast_ask, &Pictures::default());
+        assert_eq!(body["model"], json!("gpt-6-luna"));
+        let normal_ask = Ask { model: None, ..fast_ask };
+        assert_eq!(vision.body(&normal_ask, &Pictures::default())["model"], json!("gpt-6.1-terra"));
     }
 }

@@ -293,7 +293,11 @@ fn chosen(id: &str, value: &str, cfg: &Config) -> Option<Lines> {
         ("pointer", "fast" | "slow") => line("mouse", "speed", value),
         ("local_commands", "on" | "off") => vec![("model".into(), "local_commands", (value == "on").to_string())],
         ("uia", "on" | "off") => vec![("model".into(), "uia", (value == "on").to_string())],
+        ("fast_route", "on" | "off") => vec![("model".into(), "fast_route", (value == "on").to_string())],
         ("eco", "on" | "off") => vec![("model".into(), "eco", (value == "on").to_string())],
+        ("gpt-model", m) if !m.trim().is_empty() && m.trim().len() <= 120 && !m.chars().any(char::is_control) => {
+            line(&format!("provider.{}", gpt(cfg)), "model", m.trim())
+        }
         ("lang", "zh" | "en") => line("app", "language", value),
         ("mic", _) => line("audio", "microphone", value),
         ("mode", "key" | "open") => vec![("hear".into(), "always", (value == "open").to_string())],
@@ -410,6 +414,7 @@ impl Accounts {
             gives("eco", "eco", if cfg.model.eco { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
             gives("local_commands", "local_commands", if cfg.model.local_commands { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
             gives("uia", "uia", if cfg.model.uia { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
+            gives("fast_route", "fast_route", if cfg.model.fast_route { "on" } else { "off" }, [["off", "off"], ["on", "on"]]),
         ];
         let key = |name: &str| cfg.named(name).ok().and_then(|p| cfg.key(&p.key_env).ok()).map(|k| json!({"tail": k.tail()}));
         let service = |s: &Service| {
@@ -420,9 +425,11 @@ impl Accounts {
         let hears = ear(&cfg, has);
         let own = |side: Side, on: bool| own(&cfg, side, "").filter(|_| on).map_or(String::new(), |s| s.id);
         let usage = crate::ledger::summarize_today(&std::path::Path::new(&cfg.log.dir).join("costs.jsonl")).to_json();
+        let gpt_model = cfg.named(gpt(&cfg)).map(|p| p.model).unwrap_or_default();
         json!({
             "work": if has.has(Side::Work, hand) { hand.name() } else { "" },
             "hear": hears.map_or("", Who::name),
+            "gpt_model": gpt_model,
             "services": cfg.services().iter().map(service).collect::<Vec<_>>(),
             "service": {"work": own(Side::Work, hand == Who::Custom), "hear": own(Side::Hear, hears == Some(Who::Custom))},
             "acc": {"plan": chatgpt::mail().map(|m| json!({"mail": m})), "api": key(OPENAI), "deepseek": key(DEEPSEEK)},
@@ -511,7 +518,7 @@ impl Accounts {
     pub fn set(&self, id: &str, value: &str) -> Result<()> {
         let cfg = self.config();
         let mut l = chosen(id, value, &cfg).with_context(|| format!("{id} = {value}"))?;
-        if id == "speed" {
+        if id == "speed" || id == "gpt-model" {
             try_fast_again(&cfg);
         }
         if id == Side::Work.name() {
@@ -720,9 +727,11 @@ mod tests {
         for who in ["plan", "api", "deepseek"] {
             assert!(!press(&[("work", who)]).always() && press(&[("mode", "open"), ("work", who)]).always() && !press(&[("mode", "open"), ("mode", "key")]).always(), "{who}");
         }
-        for (id, value) in [("hear", "plan"), ("work", "x"), ("speed", "\"\nkey = 1"), ("log.dir", "x"), ("lang", "fr"), ("key", "a"), ("key", "ctrl"), ("mode", "")] {
+        for (id, value) in [("hear", "plan"), ("work", "x"), ("speed", "\"\nkey = 1"), ("gpt-model", ""), ("gpt-model", "a\nb"), ("log.dir", "x"), ("lang", "fr"), ("key", "a"), ("key", "ctrl"), ("mode", "")] {
             assert!(chosen(id, value, &new).is_none(), "{id} {value}");
         }
+        let c = press(&[("gpt-model", "gpt-6-luna"), ("fast_route", "off")]);
+        assert_eq!((c.provider.model.as_str(), c.model.fast_route), ("gpt-6-luna", false));
     }
 
     #[test]

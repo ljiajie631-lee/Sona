@@ -535,6 +535,15 @@ impl Window {
                 let (Some(side), n, app, [id, url, key]) = (side, m["n"].clone(), self.app.clone(), ["id", "url", "key"].map(|k| s(k).to_string())) else { return };
                 self.asking = Some(self.later(async move { json!({"say": "models", "n": n, "names": offered(&app, side, &id, &url, &key).await.into_iter().map(|o| [o.id, o.full]).collect::<Vec<_>>()}) }));
             }
+            "plan-models" => {
+                self.later(async move {
+                    let models = match chatgpt::Plan::open() {
+                        Ok(p) => p.models().await.unwrap_or_default(),
+                        Err(_) => vec![],
+                    };
+                    json!({"say": "plan-models", "models": models.into_iter().map(|(id, name)| [id, name]).collect::<Vec<_>>()})
+                });
+            }
             "use" => {
                 let Some(side) = side else { return };
                 let first = !self.app.accounts().ready();
