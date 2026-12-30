@@ -7,8 +7,8 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("Sona")]
 [assembly: AssemblyProduct("Sona")]
 [assembly: AssemblyDescription("Sona")]
-[assembly: AssemblyVersion("0.3.0.0")]
-[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.3.1.0")]
+[assembly: AssemblyFileVersion("0.3.1.0")]
 
 static class SonaDeskLauncher
 {
@@ -73,11 +73,12 @@ static class SonaDeskLauncher
             return 1;
         }
 
-        string pythonw = FindPythonW();
+        string embedded = Path.Combine(baseDir, "runtime", "python", "pythonw.exe");
+        string pythonw = File.Exists(embedded) ? embedded : FindPythonW();
         if (pythonw == null)
         {
             MessageBox.Show(
-                "未找到 pythonw.exe，请安装 Python 3.13 或设置 SONADESK_PYTHONW 环境变量。",
+                "未找到 pythonw.exe，请重新安装 Sona，或将 SONADESK_PYTHONW 指向 Python 3.11 及以上版本的 pythonw.exe。",
                 "Sona",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error
@@ -89,13 +90,15 @@ static class SonaDeskLauncher
         var psi = new ProcessStartInfo
         {
             FileName = pythonw,
-            Arguments = "-B -X utf8 \"" + appPy + "\"" + extra,
+            Arguments = (pythonw == embedded ? "-I " : "") + "-B -X utf8 \"" + appPy + "\"" + extra,
             WorkingDirectory = Path.GetDirectoryName(appPy),
             UseShellExecute = false,
             CreateNoWindow = true,
         };
         try
         {
+            if (pythonw == embedded)
+                psi.EnvironmentVariables["SONADESK_RUNTIME"] = Path.Combine(baseDir, "runtime");
             Process.Start(psi);
             return 0;
         }

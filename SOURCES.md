@@ -38,3 +38,7 @@ fa5f63d618e5a01526e275a358bb7772e403f84808a4769fba52cffd8160bf74  X-ASR 压缩�
 
 - Windows 10/11 原生 Direct2D / Win32 / WebView2（系统内置）。
 - [CPython](https://github.com/python/cpython) 3.11+（仅使用标准库运行本地离线 ASR HTTP/WebSocket 服务，已移除旧版 PySide6/Qt 依赖）。完整第三方许可文本位于 `notices/` 目录。
+
+## Windows 安装包
+
+`runtime/voice.py` 连接本地语音服务和识别模型，通过 [OpenCC Python](https://github.com/yichen0831/opencc-python) 的 t2s 字典统一简体中文（Apache-2.0）。模型权重来自上文所列的发布地址。安装包含 [Python 3.12.10 Windows 嵌入版](https://www.python.org/downloads/release/python-31210/)，构建使用 [Inno Setup](https://jrsoftware.org/isinfo.php)。资源 URL、版本和 SHA-256 记录在 `packaging/downloads.json` 与 `packaging/requirements-win64.txt`。组件许可随程序保存在 `notices/`、`runtime/python/` 和各 Python 包的元数据目录中。

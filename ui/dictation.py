@@ -12,13 +12,6 @@ def runtime_dir() -> Path:
     here = Path(__file__).resolve().parent
     if (here / "voice.py").is_file() and (here / "xasr").is_dir():
         return here
-    if (here.parent / "runtime").is_dir():
-        return here.parent / "runtime"
-    codex_root = Path.home() / "Documents" / "Codex"
-    if codex_root.is_dir():
-        for cand in sorted(codex_root.glob("*/*/outputs/SonaDesk-0.2/runtime"), reverse=True):
-            if (cand / "voice.py").is_file():
-                return cand
     return here.parent / "runtime"
 
 
@@ -29,6 +22,7 @@ def missing_voice_files(root: Path) -> list[str]:
         "xasr/encoder.int8.onnx",
         "xasr/decoder.onnx",
         "xasr/joiner.int8.onnx",
+        "voicepkgs/opencc/__init__.py",
         "voicepkgs/sounddevice.py",
         "voicepkgs/numpy/__init__.py",
         "voicepkgs/sherpa_onnx/__init__.py",

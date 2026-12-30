@@ -146,7 +146,7 @@ impl Theme {
     }
 }
 
-section!(App { language: Language = Language::Auto, proxy: String = String::new(), theme: Theme = Theme::Auto, idle_opacity: u32 = 100, auto_hide: bool = true, fullscreen_hide: bool = true });
+section!(App { language: Language = Language::Zh, proxy: String = String::new(), theme: Theme = Theme::Auto, idle_opacity: u32 = 100, auto_hide: bool = true, fullscreen_hide: bool = true });
 section!(Memory { keep_days: u32 = 7 });
 section!(Hotkeys { toggle: String = "ctrl+alt+shift+f9".into(), confirm: String = "ctrl+alt+shift+enter".into(), talk: String = "f8".into() });
 section!(Audio { microphone: String = String::new() });
@@ -1339,7 +1339,8 @@ mod tests {
 
     #[test]
     fn one_language_for_everything_the_user_reads() {
-        assert_eq!((read("").unwrap().app.language, read("").unwrap().lang()), (Language::Auto, Lang::Zh));
+        assert_eq!((read("").unwrap().app.language, read("").unwrap().lang()), (Language::Zh, Lang::Zh));
+        assert_eq!(read("[app]\nlanguage = \"auto\"").unwrap().app.language, Language::Auto);
         for (name, lang) in [("zh", Lang::Zh), ("en", Lang::En)] {
             let c = read(&with_line(include_str!("../defaults/settings.toml"), "app", "language", &format!("\"{name}\"")).unwrap()).unwrap();
             assert_eq!((c.app.language.name(), c.lang(), c.lang().name()), (name, lang, name));

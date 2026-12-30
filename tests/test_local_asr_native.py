@@ -17,8 +17,9 @@ import urllib.request
 import wave
 
 ROOT = Path(__file__).resolve().parents[1]
-asr_mod = runpy.run_path(str(ROOT / "ui/local_asr_server.py"))
-native_mod = runpy.run_path(str(ROOT / "ui/sonadesk_native.py"))
+APP = Path(os.environ.get("SONA_TEST_PAYLOAD") or ROOT)
+asr_mod = runpy.run_path(str(APP / "ui/local_asr_server.py"))
+native_mod = runpy.run_path(str(APP / "ui/sonadesk_native.py"))
 
 
 def _ws_send_masked(sock: socket.socket, opcode: int, payload: bytes):
@@ -220,6 +221,17 @@ class LocalASRAndNativeSonaTests(unittest.TestCase):
         finally:
             srv.stop()
 
+    def test_simplified_transcripts(self):
+        self.assertEqual(asr_mod["clean_text"]("請幫我打開記事本。"), "请帮我打开记事本。")
+        self.assertEqual(asr_mod["clean_text"]("Hello, Sona!"), "Hello, Sona!")
+        wav = (ROOT / "tests" / "voice-sample.wav").read_bytes()
+        for model in ("sonadesk-xasr-streaming", "sonadesk-whisper-auto", "sonadesk-whisper-zh", "sonadesk-vosk"):
+            with self.subTest(model=model):
+                text = asr_mod["transcribe_wav_bytes"](wav, model)
+                self.assertIn("北京", text)
+                self.assertIn("天气", text)
+                self.assertNotRegex(text, "[請紹氣]")
+
     def test_real_offline_xasr_over_websocket_stream(self):
         sample = ROOT / "tests" / "voice-sample.wav"
         self.assertTrue(sample.is_file())
@@ -277,11 +289,12 @@ class LocalASRAndNativeSonaTests(unittest.TestCase):
             defaults = ws / "sayhand_core" / "defaults"
             defaults.mkdir(parents=True)
             (defaults / "settings.toml").write_text(
-                (ROOT / "sayhand_core" / "defaults" / "settings.toml").read_text(encoding="utf-8"),
+                (APP / "sayhand_core" / "defaults" / "settings.toml").read_text(encoding="utf-8"),
                 encoding="utf-8",
             )
             cfg = native_mod["ensure_native_sayhand_config"](workspace=ws, port=18765)
             parsed = tomllib.loads(cfg.read_text(encoding="utf-8-sig"))
+            self.assertEqual(parsed["app"]["language"], "zh")
             self.assertEqual(parsed["hear"]["by"], "custom")
             self.assertEqual(parsed["transcribe"]["custom"]["service"], "sonadesk_xasr")
             self.assertEqual(parsed["screen"]["stop_button"], True)

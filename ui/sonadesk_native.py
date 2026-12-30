@@ -1,4 +1,4 @@
-"""Native Sona v0.3.0 launcher with SonaDesk's untouched local offline ASR bridge.
+"""Native Sona launcher with the local offline ASR bridge.
 
 Launches the authentic Sona Windows GUI (`sayhand_bin/sayhand.exe` — exact 3D ball,
 fly-out cursor, Direct2D reply bubbles, WebView2 settings, animations, and speed)

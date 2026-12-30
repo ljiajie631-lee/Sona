@@ -38,3 +38,9 @@ SONA-HANDOFF.md
 Thumbs.db
 .vscode/
 .idea/
+
+# Local models, embedded Python, installer output and package caches
+/runtime/*
+!/runtime/voice.py
+/dist/
+/.package-cache/

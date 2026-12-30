@@ -1,4 +1,4 @@
-"""Local offline streaming ASR server bridging SonaDesk's untouched voice.py into native Sona.
+"""Local offline streaming ASR server connecting runtime/voice.py to native Sona.
 
 Speaks Sona's native custom-speech protocols on http://127.0.0.1:18765/v1:
 - WS  /v1/realtime?intent=transcription  (Way::Line — live streaming while holding talk key)
@@ -7,7 +7,7 @@ Speaks Sona's native custom-speech protocols on http://127.0.0.1:18765/v1:
 - GET  /health                           (liveness probe)
 
 Zero extra third-party server dependencies: pure Python stdlib asyncio + RFC 6455 WebSocket,
-loading SonaDesk's untouched offline X-ASR / Whisper / Vosk models via runtime voice.py.
+loading the bundled offline X-ASR / Whisper / Vosk models via runtime voice.py.
 """
 from __future__ import annotations
 
@@ -21,11 +21,17 @@ from pathlib import Path
 import re
 import runpy
 import struct
+import sys
 import threading
 import time
 import wave
 
 HERE = Path(__file__).resolve().parent
+# Source checkouts and embedded Python both use the same local dependencies.
+_packages = Path(os.environ.get("SONADESK_RUNTIME") or HERE.parent / "runtime") / "voicepkgs"
+if _packages.is_dir() and str(_packages) not in sys.path:
+    sys.path.insert(0, str(_packages))
+
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18765
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -125,7 +131,10 @@ def resolve_voice_path() -> Path:
         cand = rt / "voice.py"
         if cand.is_file():
             return cand
-    raise FileNotFoundError("未找到 Sona 离线语音引擎 voice.py")
+    bundled = HERE.parent / "runtime" / "voice.py"
+    if bundled.is_file():
+        return bundled
+    raise FileNotFoundError("未找到 Sona 离线语音引擎 runtime/voice.py，请重新安装完整版")
 
 
 def get_voice_module():

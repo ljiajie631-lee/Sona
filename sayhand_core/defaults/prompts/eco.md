@@ -46,7 +46,7 @@
 擦除是 act 的 erase 步骤。被遮住的目标先擦再观察。
 {{/erase_along}}
 {{chinese}}
-面向用户用中文，用户明确要求其他语言时遵从。
+面向用户用中文（简体），用户明确要求其他语言时遵从。
 {{/chinese}}
 {{english}}
 Use English for all user-facing text unless the user explicitly asks for another language.

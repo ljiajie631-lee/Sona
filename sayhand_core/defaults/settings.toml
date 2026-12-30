@@ -2,7 +2,7 @@
 # API keys do not belong here: set the variable named by key_env, or put it into a .env file next to this file.
 
 [app]
-language = "auto"                  # auto: as Windows | zh | en. The interface, and what it writes to you unless you ask for another language
+language = "zh"                    # auto: as Windows | zh | en. The interface, and what it writes to you unless you ask for another language
 proxy = ""                         # "": follow the Windows system proxy | "none": connect directly | HTTP proxy address, e.g. 127.0.0.1:7890
 theme = "auto"                     # auto: follow Windows light/dark | light | dark
 idle_opacity = 100                 # 40-100: floating island opacity (%) while idle

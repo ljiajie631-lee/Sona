@@ -2,6 +2,18 @@
 
 Windows 11 本地离线语音与桌面 AI 助手：本机离线中英流式语音识别 + 原生 Rust 视觉桌面操控。
 
+## 下载与安装
+
+**[下载 Windows 64 位安装包（Sona-Setup-x64.exe）](https://github.com/ljiajie631-lee/Sona/releases/latest/download/Sona-Setup-x64.exe)** · [版本说明和 SHA-256 校验文件](https://github.com/ljiajie631-lee/Sona/releases/latest)
+
+适用于 Windows 10 2004 及以上版本和 Windows 11，需安装 WebView2 Runtime。暂不支持 macOS。安装包已包含 Python、X-ASR、Whisper Base、Vosk 和繁转简词库，无需自行编译或下载模型。
+
+1. 下载并运行安装包。更新前请从系统托盘退出 Sona，再安装到原目录。
+2. 从桌面或开始菜单打开 Sona，在设置中选择操作模型并连接自己的账号。安装包不含账号或 API 密钥。
+3. 点击悬浮球即可打字。首次安装默认按住 F8 说话，松开结束。升级保留已有快捷键和热词。
+
+中文界面、听写和助手回复默认使用简体。语音由本机模型转写。使用在线助手时，指令、必要的屏幕内容和相关上下文可能发送到所选模型服务，费用或额度由该服务决定。
+
 > **致谢与来源**
 > 本项目基于并借鉴了 **[Lenfaa/SayHand](https://github.com/Lenfaa/SayHand)**（v0.3.0，作者 **Lenfaa**，MIT License）的原生 Rust Windows 视觉操控内核与交互架构，特此向原作者致谢。完整许可与第三方出处见 [LICENSE](LICENSE)、[sayhand_core/LICENSE](sayhand_core/LICENSE)、[SOURCES.md](SOURCES.md) 及 `notices/`。
 
@@ -56,25 +68,25 @@ Windows 11 本地离线语音与桌面 AI 助手：本机离线中英流式语�
 
 带修复按钮的错误不会因超时消失。任务进度随任务状态更新，确认问题等待明确答复，其他话语不会被当作取消。要延长普通文字的阅读时间，可在启动 Sona 前设置环境变量 `SONA_NOTICE_PERCENT=150`。默认值为 100，范围为 50 至 300，调整后仍受上述时长上下限约束。
 
-## 构建与运行
+## 从源码构建（开发者）
 
 ### 环境要求
 - Windows 10 (2004+) 或 Windows 11 (x64)，内置 WebView2 Runtime
 - Rust 工具链（`rustc >= 1.85`，Rust 2024 edition）
 - Visual Studio 2022 Build Tools（MSVC + Windows SDK `rc.exe`）
-- CMake、NASM、Python 3.11+
+- CMake、NASM、64 位 Python 3.12 和 pip
 
 ### 命令
 ```powershell
-# 编译原生 Rust 内核、部署到 sayhand_bin/sayhand.exe 并重启验证
-python tools/build_native.py
-
-# 仅编译（不部署、不重启）
+# 首次构建先编译内核，再生成独立安装包
 python tools/build_native.py --build-only
+python tools/package_windows.py
 
 # 运行原生 Rust 单元测试
 python tools/build_native.py --test
 ```
+
+安装包生成在 `dist/Sona-Setup-x64.exe`。打包脚本会从上游下载资源并校验 SHA-256，在全新目录中组装程序，用内置 Python 执行真实语音样本测试。下载缓存位于 `.package-cache/`。离线语音引擎实现在 `runtime/voice.py`，资源版本和哈希见 `packaging/`。
 
 > 仓库不包含预编译 `.exe`、离线语音模型权重及个人凭据。离线语音模型下载地址与 SHA256 校验值见 [SOURCES.md](SOURCES.md)。
 
