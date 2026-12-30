@@ -245,12 +245,13 @@ async fn a_risky_step_waits_for_a_yes() {
     r.type_in("不要");
     assert!(r.a.confirm.is_none() && r.whys().is_empty() && r.log().contains("the user refused"));
 
-    // more than a no: it has to be read
+    // A revised instruction is not an explicit answer.
     let mut r = held("instead", None);
     ask(&mut r);
     r.type_in("不要发给他，发给小王");
-    assert_eq!(r.whys(), ["speech"]);
-    assert!(r.log().contains("did not confirm and said something else"));
+    assert!(r.a.confirm.is_some() && r.whys().is_empty());
+    r.type_in("不要");
+    assert!(r.a.confirm.is_none() && r.log().contains("the user refused"));
 
     // the user was already talking about something else when the question came up: that is no answer to it, whatever they say
     let mut r = held("before", None);
@@ -259,8 +260,7 @@ async fn a_risky_step_waits_for_a_yes() {
     r.reply(id, Action::AskConfirm { what: "发送邮件".into() });
     assert!(r.a.confirm.is_some());
     r.written_down(talk, Ok("好的"));
-    assert!(r.a.confirm.is_none() && r.whys() == ["speech"] && !r.log().contains(CONFIRMED), "{}", r.log());
-    assert!(r.log().contains("saying something else when the question came up"), "{}", r.log());
+    assert!(r.a.confirm.is_some() && r.whys().is_empty() && !r.log().contains(CONFIRMED));
 
     // the key does the same as before
     let mut r = held("key", None);
@@ -639,7 +639,7 @@ async fn the_bar_is_there_from_the_last_word_until_it_is_done_and_something_in_i
     assert_eq!(bar(&mut r), works, "nothing has come of it yet");
     let id = r.flight();
     r.reply(id, Action::Click { x: 100, y: 100 });
-    assert_eq!(bar(&mut r), works);
+    assert_eq!(bar(&mut r), Some(("点击 (100, 100)".into(), true)));
     r.done(true);
     assert_eq!(bar(&mut r), works, "between two steps");
     let id = r.flight();

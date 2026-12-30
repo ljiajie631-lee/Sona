@@ -66,8 +66,6 @@ const IN_VAIN: u32 = 2;
 /// If nobody can tell whether it was, because the user may only not have finished the sentence, that is over after so long all the same.
 const IDLE_MOST: Duration = Duration::from_secs(180);
 const CHATTER_CLEAR: Duration = Duration::from_secs(8);
-/// A few characters said right after a question before a risky step belong to the answer; later they are something new.
-const CONFIRM_FRESH: Duration = Duration::from_secs(60);
 /// A look at our own marks once they are finished; and one after the user has done something while marks show what to do.
 /// The answers to both may only draw, write and wipe: the user has the mouse.
 const REVIEW: &str = "review";
@@ -909,7 +907,6 @@ struct Confirm {
     what: String,
     step: usize,
     since: Instant,
-    heard: usize,
 }
 
 struct Session {
@@ -1933,14 +1930,9 @@ impl Agent {
             return; // not certain yet, or these words are already being looked at
         }
         self.task.engaged = true;
-        if let Some(c) = &self.confirm {
-            // still answering the question, or already asking for something else?
-            let said = self.task.since(c.heard);
-            let short = said.chars().count() < 6 && c.since.elapsed() < CONFIRM_FRESH;
-            if short || [said, &self.task.utterance].iter().any(|s| phrases::is_confirm(s) || phrases::is_refusal(s)) {
-                return;
-            }
-            self.answer(false, "the user did not confirm and said something else");
+        // Only an explicit answer may resolve a pending confirmation.
+        if self.confirm.is_some() {
+            return;
         }
         // that may have been asked already, while nobody knew yet whether it was wanted
         if !self.go_ahead(len) {
@@ -2084,9 +2076,6 @@ impl Agent {
         self.live_decisions.forgot(id, len);
         if let Some(p) = &mut self.paused {
             p.1 = p.1.min(len);
-        }
-        if let Some(c) = &mut self.confirm {
-            c.heard = c.heard.min(len);
         }
         for k in self.flights.values_mut().map(|f| &mut f.known).chain(self.tails.values_mut().map(|t| &mut t.known)).chain(self.head.as_mut().map(|h| &mut h.known)) {
             if k.task == id {
@@ -4242,7 +4231,7 @@ impl Agent {
         say!("需要确认：{what}\n  {say}“确认”{or}或按 {} 执行，{say}“不要”{or}取消", keys::pretty(&self.cfg.hotkeys.confirm));
         self.log.ev("confirm_asked", json!({"what": self.log.private(&what)}));
         self.task.steps.push(Step { flight: id, call, private: true, ..Step::plain(step, &format!("ask_confirm({what:?})"), "", "waiting for the user") });
-        self.confirm = Some(Confirm { what: what.clone(), step, since: Instant::now(), heard: self.task.heard.len() });
+        self.confirm = Some(Confirm { what: what.clone(), step, since: Instant::now() });
         self.task.utterance.clear();
         self.task.phrase_checked = true;
         // beside the ball there are buttons for it

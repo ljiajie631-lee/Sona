@@ -152,9 +152,24 @@ fn fullscreen_active() -> bool {
 }
 
 /// How long a few words stay, and how to begin.
-const NOTE_STAYS: Duration = Duration::from_secs(5);
 const TROUBLE_STAYS: Duration = Duration::from_secs(12);
-const HINT_STAYS: Duration = Duration::from_millis(3600);
+
+fn reading_time(text: &str) -> Duration {
+    static SPEED: std::sync::LazyLock<u64> = std::sync::LazyLock::new(|| {
+        std::env::var("SONA_NOTICE_PERCENT").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(100).clamp(50, 300)
+    });
+    reading_budget(text, *SPEED)
+}
+
+fn reading_budget(text: &str, percent: u64) -> Duration {
+    let units: u64 = text.chars().take(600).map(|c| if c == '\n' { 8 } else if c.is_ascii() { 1 } else { 2 }).sum();
+    let lower = text.to_ascii_lowercase();
+    let important = ["失败", "错误", "无法", "截不到", "注意", "进度", "步骤", "请记住", "error", "failed", "warning"]
+        .iter().any(|word| lower.contains(word));
+    let floor = if important { 12000 } else if text.contains('\n') || units >= 80 { 10000 } else { 2500 };
+    Duration::from_millis(((1400 + units * 90) * percent / 100).clamp(floor, 45000))
+}
+
 /// The button shows that it was pressed, then it says that it is over.
 const PRESSED_FOR: Duration = Duration::from_millis(190);
 const STOPPED_STAYS: Duration = Duration::from_millis(1600);
@@ -354,7 +369,7 @@ impl State {
             (Engine::Starting, _) => Look::ball(Pose::Think),
             (Engine::On, _) => self.at_work(now),
         };
-        if let Some((text, _)) = self.note.as_ref().filter(|n| look.note.is_empty() && fresh(n.1, NOTE_STAYS)) {
+        if let Some((text, _)) = self.note.as_ref().filter(|n| look.note.is_empty() && look.right != Right::Answer && fresh(n.1, reading_time(&n.0))) {
             look.note = text.clone();
         }
         // whoever is listened to can see it, always
@@ -366,7 +381,7 @@ impl State {
         if let Some(q) = &f.question {
             return Look::words(q, Right::Answer, Pose::Rest);
         }
-        if let Some((x, _)) = self.trouble.filter(|x| now.saturating_duration_since(x.1) < TROUBLE_STAYS) {
+        if let Some((x, _)) = self.trouble.filter(|x| x.0.cure().is_some() || now.saturating_duration_since(x.1) < TROUBLE_STAYS) {
             return Look::words(&x.text(), if x.cure().is_some() { Right::Mend(x.button().into()) } else { Right::Nothing }, Pose::Off);
         }
         if f.lost {
@@ -378,7 +393,7 @@ impl State {
             let label = live_words.as_deref().unwrap_or_else(|| short(&b.text));
             return Look::words(label, if b.stop || f.mic { Right::Stop } else { Right::Nothing }, pose);
         }
-        if let Some((text, _)) = self.hint.as_ref().filter(|h| now.saturating_duration_since(h.1) < HINT_STAYS) {
+        if let Some((text, _)) = self.hint.as_ref().filter(|h| now.saturating_duration_since(h.1) < reading_time(&h.0)) {
             return Look::words(text, Right::Nothing, Pose::Rest);
         }
         match (f.live, f.open, f.up) {
@@ -403,7 +418,39 @@ impl State {
         let left = |since: Option<Instant>, stays: Duration| since.and_then(|s| (s + stays).checked_duration_since(now));
         let stopped = self.stopped.as_ref().map(|s| s.0);
         let outcome = self.outcome.and_then(|(o, at)| (at + Self::outcome_stays(o)).checked_duration_since(now));
-        [left(stopped, PRESSED_FOR), left(stopped, STOPPED_STAYS), left(self.note.as_ref().map(|n| n.1), NOTE_STAYS), left(self.trouble.map(|x| x.1), TROUBLE_STAYS), left(self.hint.as_ref().map(|h| h.1), HINT_STAYS), outcome].into_iter().flatten().min()
+        let expires = |n: &(String, Instant)| left(Some(n.1), reading_time(&n.0));
+        let error = self.trouble.filter(|x| x.0.cure().is_none()).map(|x| x.1);
+        [left(stopped, PRESSED_FOR), left(stopped, STOPPED_STAYS), self.note.as_ref().and_then(expires),
+            left(error, TROUBLE_STAYS), self.hint.as_ref().and_then(expires), outcome].into_iter().flatten().min()
+    }
+
+    // Shift only live clocks. A later hover must never resurrect an expired notification.
+    fn pause_reading(&mut self, from: Instant, now: Instant) {
+        let shift = |at: &mut Instant, duration| {
+            if from.saturating_duration_since(*at) < duration {
+                *at = now - from.saturating_duration_since(*at);
+            }
+        };
+        for (text, at) in [&mut self.note, &mut self.hint].into_iter().flatten() {
+            shift(at, reading_time(text));
+        }
+        if let Some((_, at)) = &mut self.trouble {
+            shift(at, TROUBLE_STAYS);
+        }
+    }
+
+    fn dismiss_notice(&mut self, shown: &Look) -> bool {
+        if self.face.question.is_some() || self.engine != Engine::On { return false; }
+        if !shown.note.is_empty() {
+            if self.note.as_ref().is_some_and(|n| n.0 == shown.note) { self.note = None; }
+        } else if self.trouble.is_some_and(|x| x.0.text() == shown.text) {
+            self.trouble = None;
+        } else if self.hint.as_ref().is_some_and(|h| h.0 == shown.text) {
+            self.hint = None;
+        } else {
+            return false;
+        }
+        true
     }
 
     fn told(&mut self, f: Front) {
@@ -425,6 +472,11 @@ impl State {
             }
             Front::Trouble(x) => {
                 let now = Instant::now();
+                if let (Some(new), Some((old, at))) = (x, self.trouble)
+                    && new == old && (old.cure().is_some() || now.duration_since(at) < TROUBLE_STAYS)
+                {
+                    return;
+                }
                 if x.is_some() {
                     self.outcome = Some((Outcome::Error, now));
                 }
@@ -432,6 +484,9 @@ impl State {
             }
             Front::Note(text) => {
                 let now = Instant::now();
+                if self.note.as_ref().is_some_and(|n| n.0 == text && now.duration_since(n.1) < reading_time(&text)) {
+                    return;
+                }
                 let ms = (text.chars().count() as u32 * 110).clamp(1600, 4200);
                 if self.active_outcome(now).is_none() {
                     self.outcome = Some((Outcome::Reply(ms), now));
@@ -1692,6 +1747,7 @@ impl Stage {
     }
 
     fn serve(mut self, rx: Receiver<Cmd>) {
+        let mut previous = Instant::now();
         loop {
             let now = Instant::now();
             let (quick, lively) = (self.hurries(now), self.moves(now));
@@ -1743,8 +1799,14 @@ impl Stage {
                 self.drawn = self.write(&cur).unwrap_or_default();
                 self.rests = false;
             }
-            self.settle();
+            let was_over = self.over;
             self.hover();
+            let tick = Instant::now();
+            if was_over || self.over || self.drag.is_some() || self.state.typing.is_some() || self.state.face.question.is_some() {
+                self.state.pause_reading(previous, tick);
+            }
+            previous = tick;
+            self.settle();
             self.update_idle_and_collapse();
             self.draw();
             if quick || lively {
@@ -2027,7 +2089,9 @@ impl Stage {
             }
             Cmd::Hint(text) => {
                 self.last_active = now;
-                self.state.hint = Some((text, now));
+                if !self.state.hint.as_ref().is_some_and(|h| h.0 == text && now.duration_since(h.1) < reading_time(&text)) {
+                    self.state.hint = Some((text, now));
+                }
             }
             Cmd::Pressed(Press::Ball) => {
                 self.last_active = now;
@@ -2083,6 +2147,12 @@ impl Stage {
                 self.stop_typing();
             }
             Cmd::Pressed(Press::Hide) if self.state.typing.is_some() => self.stop_typing(),
+            Cmd::Pressed(Press::Hide) => {
+                let closed = self.look.as_ref().is_some_and(|l| self.state.dismiss_notice(l));
+                if !closed && self.state.idle() {
+                    (self.wish)(Wish::Press(Press::Hide));
+                }
+            }
             Cmd::Pressed(p) => {
                 self.last_active = now;
                 let what = self.state.trouble.filter(|_| p == Press::Mend && self.state.engine == Engine::On);
@@ -2237,7 +2307,7 @@ impl Stage {
             && unsafe { GetCursorPos(&mut p) }.is_ok()
             && self.layout.areas_at(origin, self.screen, self.k, false, true).iter().any(|(_, [x0, y0, x1, y1])| (*x0..*x1).contains(&p.x) && (*y0..*y1).contains(&p.y));
         if over != std::mem::replace(&mut self.over, over) {
-            let show_cross = over && (self.state.typing.is_some() || self.state.idle());
+            let show_cross = over && self.can_close();
             self.cross.go(if show_cross { 1.0 } else { 0.0 }, now);
             self.hover_g.go(if over { 1.0 } else { 0.0 }, now);
             if over {
@@ -2249,11 +2319,17 @@ impl Stage {
         }
     }
 
+    fn can_close(&self) -> bool {
+        self.state.typing.is_some() || self.state.idle() && !self.state.face.lost
+            || self.state.engine == Engine::On && self.state.face.question.is_none()
+                && self.look.as_ref().is_some_and(|l| !l.note.is_empty())
+    }
+
     /// Tell the hook where the buttons are.
     fn touchable(&self) {
         let Some(look) = &self.look else { return self.buttons.set_all(vec![]) };
         let (origin, _) = self.place(Instant::now());
-        self.buttons.set_all(self.layout.areas_at(origin, self.screen, self.k, look.typing.is_some(), self.over && (self.state.typing.is_some() || self.state.idle())));
+        self.buttons.set_all(self.layout.areas_at(origin, self.screen, self.k, look.typing.is_some(), self.over && self.can_close()));
     }
 
     /// Where the tip of the pointer is while it is in the ball.
@@ -2315,6 +2391,7 @@ impl Stage {
         let kinds = |l: &Layout| (l.mic.is_some(), l.buttons.iter().map(|b| b.0).collect::<Vec<_>>());
         self.steady = self.look.as_ref().is_some_and(|was| was.typing.is_some() == look.typing.is_some()) && kinds(&l) == kinds(&self.layout);
         (self.layout, self.look) = (l, Some(look));
+        self.cross.go(if self.over && self.can_close() { 1.0 } else { 0.0 }, now);
         (self.strip, self.rests) = (None, false);
         self.touchable();
     }
@@ -2744,8 +2821,8 @@ mod tests {
         let mut s = state(Face { open: true, up: true, ..Default::default() });
         s.told(Front::Note("麦克风已静音".into()));
         assert_eq!(s.look(now).unwrap().note, "麦克风已静音");
-        assert!(s.next(now).is_some_and(|d| d <= NOTE_STAYS + Duration::from_millis(50)));
-        assert!(s.look(now + NOTE_STAYS * 2).unwrap().bare());
+        assert!(s.next(now).is_some_and(|d| d <= reading_time("麦克风已静音") + Duration::from_millis(50)));
+        assert!(s.look(now + reading_time("麦克风已静音") * 2).unwrap().bare());
         s.engine = Engine::Off;
         assert_eq!(s.look(now), None);
     }
@@ -2776,6 +2853,38 @@ mod tests {
         s.told(Front::Trouble(Some(Trouble::Budget)));
         assert_eq!(s.look(now).unwrap().right, Right::Nothing, "nothing to press");
         assert!(s.look(now + TROUBLE_STAYS * 2).unwrap().text != Trouble::Budget.text());
+    }
+
+    #[test]
+    fn notice_lifetime_and_close() {
+        assert_eq!(reading_budget("完成", 100), Duration::from_millis(2500));
+        assert!(reading_budget("操作失败", 100) >= TROUBLE_STAYS);
+        assert_eq!(reading_budget(&"长".repeat(500), 300), Duration::from_secs(45));
+        let mut s = state(Face::default());
+        s.told(Front::Note("完成".into()));
+        let start = s.note.as_ref().unwrap().1;
+        s.told(Front::Note("完成".into()));
+        assert_eq!(s.note.as_ref().unwrap().1, start);
+        let later = start + Duration::from_secs(120);
+        s.pause_reading(start + Duration::from_secs(1), later);
+        let shown = s.look(later).unwrap();
+        assert_eq!(shown.note, "完成");
+        assert!(s.look(later + reading_time("完成")).unwrap().bare());
+        s.face.question = Some("确认？".into());
+        assert!(!s.dismiss_notice(&shown));
+        assert_eq!(s.look(later).unwrap().right, Right::Answer);
+        s.face.question = None;
+        assert!(s.dismiss_notice(&shown));
+        assert!(s.look(later).unwrap().bare() && !s.hidden);
+        s.told(Front::Trouble(Some(Trouble::Money(crate::config::Api::DeepSeek))));
+        assert!(matches!(s.look(later).unwrap().right, Right::Mend(_)));
+        assert!(s.dismiss_notice(&s.look(later).unwrap()));
+        assert!(s.trouble.is_none());
+        s.hint = Some(("提示".into(), start));
+        s.pause_reading(later, later + Duration::from_secs(5));
+        assert!(s.look(later).unwrap().bare());
+        s.face.bar = bar("等待用户操作", true, false);
+        assert_eq!(s.look(later).unwrap().right, Right::Stop);
     }
 
     #[test]

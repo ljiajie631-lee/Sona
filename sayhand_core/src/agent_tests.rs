@@ -1362,8 +1362,9 @@ async fn the_question_before_a_risky_step_waits_as_long_as_it_takes() {
     // a short order that comes much later is no answer
     ask(&mut r);
     r.hear("打开微信", 0.9, 0.9);
-    assert!(r.a.confirm.is_none() && r.log().contains("the user did not confirm"));
-    assert_eq!(r.asked(), Some("speech"));
+    r.silence(1000);
+    assert!(r.a.confirm.is_some());
+    assert_eq!(r.asked(), None);
 }
 
 #[tokio::test]

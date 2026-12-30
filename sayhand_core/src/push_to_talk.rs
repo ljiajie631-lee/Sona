@@ -462,9 +462,6 @@ impl Agent {
             t.passed = t.so_far.clone();
             self.answer(false, "the user refused");
             self.task.ends();
-        } else if letters > REFUSAL {
-            self.answer(false, "the user did not confirm and said something else");
-            self.follow();
         }
     }
 
@@ -643,18 +640,34 @@ impl Agent {
         let new = rest(words, passed);
         let (first, new) = (passed.is_empty() || new.is_none(), new.unwrap_or(words));
         // a question that came up while the user was talking about something else is not answered by it
-        let unseen = self.confirm.as_ref().is_some_and(|c| c.since > since);
-        let answers = self.confirm.is_some() && !unseen;
-        if !answers && phrases::ends_in_stop(new) {
+        if let Some(c) = &self.confirm {
+            if c.since > since {
+                return;
+            }
+            let yes = phrases::is_confirm(words);
+            let no = phrases::is_refusal(words) && words.chars().filter(|c| c.is_alphanumeric()).count() <= REFUSAL;
+            if !yes && !no {
+                return;
+            }
+            self.stand_still();
+            self.take_in(new, first, None);
+            if yes {
+                return self.answer(true, CONFIRMED);
+            }
+            self.answer(false, "the user refused");
+            self.task.finished = Some(now);
+            return;
+        }
+        if phrases::ends_in_stop(new) {
             say!("■ 已停止");
             return self.stop_task(SAID_STOP);
         }
-        let over = !answers && phrases::is_finished(words) && self.acting.is_none();
+        let over = phrases::is_finished(words) && self.acting.is_none();
         if over && !self.teaching() {
             return self.stop_task("用户结束");
         }
         // nothing decided before these words may still be carried out if the request is turning around
-        if !answers && phrases::turned_around(words, new.len()) {
+        if phrases::turned_around(words, new.len()) {
             self.task.thinks_anew();
             if self.acting.is_some() || !self.flights.is_empty() {
                 self.log.ev("turned_around", json!({}));
@@ -669,19 +682,6 @@ impl Agent {
         }
         self.stand_still();
         self.take_in(new, first, None);
-        if answers {
-            if phrases::is_confirm(words) {
-                return self.answer(true, CONFIRMED);
-            }
-            if phrases::is_refusal(words) && words.chars().filter(|c| c.is_alphanumeric()).count() <= REFUSAL {
-                self.answer(false, "the user refused");
-                self.task.finished = Some(now);
-                return;
-            }
-            self.answer(false, "the user did not confirm and said something else");
-        } else if unseen {
-            self.answer(false, "not confirmed: the user was saying something else when the question came up");
-        }
         self.go_on_again();
         self.ask_quick(false);
         if over {
